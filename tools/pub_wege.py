@@ -8,6 +8,11 @@ dieser Zug im Jahresfahrplan nimmt (Born oder Aarburg-Oftringen, Oerlikon oder F
 Punkte, die es in der HRDF gibt; was zwischen ihnen fehlt (Felder ohne Publikation), füllen die Wegtabellen aus dem
 Gleisnetz (durchfahrt.py). Zeitanteile nach den publizierten Zeiten.
 
+Mit --netz (schweiz_bahn.json.gz aus VXstone/topo-daten) wird jeder übernommene Punkt gegen das Gleisnetz geprüft:
+er muss am Weg zwischen seinen Nachbarn in der Publikation liegen (auch Punkte, die es nur in der Publikation gibt,
+z. B. Löchligut). Sonst ist er eine Fehllesung und fällt weg – «Zollikofen» zwischen Löchligut und Aespli bei den
+IC über die Neubaustrecke: von Zollikofen gibt es keine Verbindung auf die Neubaustrecke.
+
 Ergebnis in fahrplan.json.gz (an Ort): "dwz": [[zugnr, u, v, [Zwischenpunkte], [Anteile]], …] nur dort, wo der Weg
 von dem der Wegtabellen abweicht. Die Seite nimmt «dwz» vor den Wegtabellen. Die Publikation zeigt den Regelweg; an
 Tagen mit Umleitung (Bauarbeiten) kann der wirkliche Weg anders sein.
@@ -36,11 +41,52 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--fahrplan", required=True)
     ap.add_argument("--pub", required=True)
+    ap.add_argument("--netz", help="schweiz_bahn.json.gz aus VXstone/topo-daten (Prüfung der Punkte)")
     a = ap.parse_args()
     d = json.load(gzip.open(a.fahrplan, "rt", encoding="utf-8"))
     p = json.load(gzip.open(a.pub, "rt", encoding="utf-8"))
     S = d["st"]
     nS = len(S)
+    PS = S + p.get("st_add", [])
+    netz = None
+    if a.netz:
+        import topo_wege
+        netz = topo_wege.Netz(topo_wege.lade(a.netz), "N")
+    pruef, n_verworfen = {}, [0]
+
+    def passt(pts, k):
+        """Punkt pts[k] ist mit seinen Nachbarn in der Publikation (mit Koordinaten) im Gleisnetz verträglich:
+        er liegt am Weg zwischen ihnen, und der Weg vom und zum Punkt ist im Gleisnetz nicht viel langsamer
+        als in der Publikation (Zollikofen 22:42 → Aespli 22:44 geht nur über die Neubaustrecke, nicht ab Zollikofen)."""
+        if netz is None:
+            return True
+        i0 = next((i for i in range(k - 1, -1, -1) if PS[pts[i][0]][2] is not None), None)
+        i1 = next((i for i in range(k + 1, len(pts)) if PS[pts[i][0]][2] is not None), None)
+        if i0 is None or i1 is None:
+            return True
+        g = lambda s: (PS[s][2], PS[s][3])
+        key = (pts[i0][0], pts[k][0], pts[i1][0])
+        if key not in pruef:
+            ok = topo_wege.am_weg(netz, g(key[0]), g(key[2]), g(key[1])) is not False
+            pruef[key] = ok
+        ok = pruef[key]
+        for i, j in ((i0, k), (k, i1)):
+            ta, tb = pts[i][1], pts[j][1]
+            if not ok or ta is None or tb is None:
+                continue
+            if tb < ta - 0.05:   # Zeit läuft rückwärts: Fehllesung
+                ok = False
+                continue
+            kz = ("z", pts[i][0], pts[j][0])
+            if kz not in pruef:
+                pruef[kz] = topo_wege.zeit(netz, g(pts[i][0]), g(pts[j][0]))
+            tz = pruef[kz]
+            if tz is not None and tz > (tb - ta) * 1.5 + 0.8:
+                ok = False
+        if not ok:
+            n_verworfen[0] += 1
+        return ok
+
     echt = lambda s: s < nS and S[s][2] is not None and str(S[s][0])[:2] == "85"
     DW = {"N": karte(d.get("dw")), "S": karte(d.get("dws")), "X": karte(d.get("dwx")), "F": karte(d.get("dwf"))}
     schmal = set(d.get("schmal", []))
@@ -83,12 +129,16 @@ def main():
                 if u in st and v in st:
                     iu, iv = st.index(u), st.index(v)
                     if iu < iv - 1:
-                        treffer = pts[iu:iv + 1]
+                        treffer, k0, lauf = pts[iu:iv + 1], iu, pts
                         break
             if not treffer:
                 continue
             tu, tv = treffer[0][1], treffer[-1][1]
-            mitte = [(s, tt) for s, tt in treffer[1:-1] if echt(s) and s not in (u, v)]
+            mitte = [(s, tt, passt(lauf, k)) for k, (s, tt) in enumerate(treffer[1:-1], k0 + 1)
+                     if echt(s) and s not in (u, v)]
+            if not all(ok for _, _, ok in mitte):   # ein Punkt passt nicht zum Gleisnetz: ganze Lücke den Wegtabellen lassen
+                continue
+            mitte = [(s, tt) for s, tt, _ in mitte]
             if not mitte:
                 continue
             # Anteile nach publizierter Zeit (sonst gleichmässig)
@@ -118,7 +168,8 @@ def main():
     d["dwz"] = out
     with gzip.open(a.fahrplan, "wt", encoding="utf-8", compresslevel=9) as fh:
         json.dump(d, fh, ensure_ascii=False, separators=(",", ":"))
-    print(json.dumps({"luecken_mit_zug_in_publikation": n_luecken, "weg_aus_publikation": n_pub}))
+    print(json.dumps({"luecken_mit_zug_in_publikation": n_luecken, "weg_aus_publikation": n_pub,
+                      "punkte_verworfen_gleisnetz": n_verworfen[0]}))
 
 
 if __name__ == "__main__":

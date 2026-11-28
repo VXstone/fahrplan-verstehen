@@ -224,3 +224,30 @@ def wege(S, paare, N, kandidaten, kanten=frozenset(), strafe_bf=()):
         ant = [round(treffer[s][1] / tot, 3) for s in inner]
         out[(u, v)] = (inner, ant)
     return out, gefunden
+
+
+def am_weg(N, a, b, q, tol=NAH_KM):
+    """Liegt der Punkt q (lat, lon) am schnellsten Weg von a nach b (je (lat, lon))?
+    True/False, None wenn a, b oder q nicht im Netz liegen oder kein Weg gefunden wird."""
+    na, nb, nq = N.naechster(*a), N.naechster(*b), N.naechster(*q)
+    if na is None or nb is None or nq is None:
+        return None
+    p = N.weg(na, nb, _km(a, b) * UMWEG + 3)
+    if not p:
+        return None
+    versatz = _km(q, N.pos[nq])
+    dd = min((_seg(q, N.pos[x], N.pos[y])[0] for x, y in zip(p, p[1:])), default=_km(q, N.pos[p[0]]))
+    return dd - versatz <= tol
+
+
+def zeit(N, a, b):
+    """Fahrzeit in Minuten auf dem schnellsten Weg von a nach b (je (lat, lon)) nach maxspeed; None ohne Weg."""
+    na, nb = N.naechster(*a), N.naechster(*b)
+    if na is None or nb is None:
+        return None
+    if na == nb:
+        return 0.0
+    p = N.weg(na, nb, _km(a, b) * UMWEG + 3)
+    if not p:
+        return None
+    return sum(N.adj[x][y][0] for x, y in zip(p, p[1:]))

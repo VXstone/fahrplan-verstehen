@@ -66,7 +66,9 @@ jobs:
         continue-on-error: true
         run: |
           if [ -s web/data/publikation.json.gz ]; then
-            python tools/pub_wege.py --fahrplan web/data/fahrplan.json.gz --pub web/data/publikation.json.gz
+            ARGS=""
+            if [ -s roh/schweiz_bahn.json.gz ]; then ARGS="--netz roh/schweiz_bahn.json.gz"; fi
+            python tools/pub_wege.py --fahrplan web/data/fahrplan.json.gz --pub web/data/publikation.json.gz $ARGS
           fi
       - name: Güterzug-Liste (Mo–So, Muster, Achse)
         continue-on-error: true
