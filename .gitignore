@@ -6,3 +6,4 @@ web/data/gueterzuege.*
 web/data/gleise.json
 web/data/gueterabschnitte.csv
 web/data/publikation_jahre.json
+web/data/fahrplan_jahre.json

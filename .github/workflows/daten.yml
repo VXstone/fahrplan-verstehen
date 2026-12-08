@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       year:
-        description: "Fahrplanjahr (leer = aktuelles, im Dezember das nächste)"
+        description: "Standard-Fahrplanjahr (leer = das heute gültige; das nächste wird mitgebaut, sobald es die HRDF gibt)"
         required: false
   push:
     branches: [main]
@@ -36,22 +36,75 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: HRDF holen und alle Bahnfahrten des Jahres herausschneiden
+      - name: Fahrplanjahre bestimmen
+        id: jahre
+        run: |
+          # Fahrplan J gilt ab dem Sonntag nach dem 2. Samstag im Dezember J-1 (wie nge_fahrplan/jahr.py)
+          Y0=$(python - <<'PY'
+          import datetime as dt
+          h = dt.date.today(); d = dt.date(h.year, 12, 1)
+          w = d + dt.timedelta(days=(5 - d.weekday()) % 7 + 8)
+          print(h.year + 1 if h >= w else h.year)
+          PY
+          )
+          if [ -n "${{ inputs.year }}" ]; then Y0=${{ inputs.year }}; fi
+          echo "standard=$Y0" >> "$GITHUB_OUTPUT"
+          echo "Standardjahr $Y0, dazu $((Y0+1)) (falls HRDF vorhanden) und $((Y0-1)) (aus dem Release)"
+      - name: HRDF je Fahrplanjahr holen und Bahnfahrten herausschneiden
         continue-on-error: true
         run: |
-          ARGS=""
-          if [ -n "${{ inputs.year }}" ]; then ARGS="--year ${{ inputs.year }}"; fi
-          python lib/nge/tools/fahrplandaten.py roh $ARGS
+          Y0=${{ steps.jahre.outputs.standard }}
+          for J in $Y0 $((Y0+1)); do
+            python lib/nge/tools/fahrplandaten.py roh_$J --year $J || echo "HRDF $J: Fehler"
+          done
       - name: Gleisnetz aus topo-daten (OSM) für vermutete Durchfahrten
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download daten -R VXstone/topo-daten -p schweiz_bahn.json.gz -D roh --clobber
       - name: Jahresdaten für die Seite bauen
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          Y0=${{ steps.jahre.outputs.standard }}
           ARGS=""
           if [ -s roh/schweiz_bahn.json.gz ]; then ARGS="--netz roh/schweiz_bahn.json.gz"; fi
-          python tools/build_data.py --nge lib/nge --roh roh --out web/data $ARGS
+          mkdir -p web/data
+          for J in $Y0 $((Y0+1)); do
+            if ls roh_$J/roh/*hrdf*.zip >/dev/null 2>&1 && [ -s roh_$J/roh/trips_alle_tage.json.gz ]; then
+              mkdir -p roh/jahr_$J
+              python tools/build_data.py --nge lib/nge --roh roh_$J --out roh/jahr_$J $ARGS && \
+                cp roh/jahr_$J/fahrplan.json.gz web/data/fahrplan_$J.json.gz || echo "Bau $J: Fehler"
+            else
+              echo "Fahrplan $J: keine HRDF"
+            fi
+          done
+          # Standard = Y0; fehlt es (HRDF nicht erreichbar), das nächste
+          STD=""
+          for J in $Y0 $((Y0+1)); do [ -s web/data/fahrplan_$J.json.gz ] && { STD=$J; break; }; done
+          [ -n "$STD" ] || { echo "keine Jahresdaten gebaut"; exit 1; }
+          cp web/data/fahrplan_$STD.json.gz web/data/fahrplan.json.gz
+          cp roh/jahr_$STD/stand.json web/data/stand.json 2>/dev/null || true
+          mkdir -p roh; cp roh_$STD/stations.csv roh/stations.csv 2>/dev/null || true
+          # Vorjahr aus dem Release behalten (wird nicht neu geholt): fahrplan_<V>.json.gz,
+          # sonst das bisherige fahrplan.json.gz, wenn es dieses Jahr ist (erster Lauf nach dem Wechsel)
+          V=$((STD-1))
+          if ! gh release download daten -p "fahrplan_$V.json.gz" -D web/data --clobber 2>/dev/null; then
+            mkdir -p roh/alt && gh release download daten -p fahrplan.json.gz -D roh/alt --clobber 2>/dev/null && \
+              [ "$(python -c "import gzip,json;print(json.load(gzip.open('roh/alt/fahrplan.json.gz','rt'))['meta']['end'][:4])")" = "$V" ] && \
+              cp roh/alt/fahrplan.json.gz web/data/fahrplan_$V.json.gz || echo "Vorjahr $V nicht vorhanden"
+          fi
+          # Liste der Jahre für die Seite: {standard, jahre:[{jahr,start,end}]}
+          python - "$STD" <<'PY'
+          import glob, gzip, json, re, sys
+          jahre = []
+          for f in sorted(glob.glob("web/data/fahrplan_*.json.gz")):
+              j = int(re.search(r"_(\d{4})\.json", f).group(1))
+              m = json.load(gzip.open(f, "rt"))["meta"]
+              jahre.append({"jahr": j, "start": m["start"], "end": m["end"]})
+          json.dump({"standard": int(sys.argv[1]), "jahre": jahre}, open("web/data/fahrplan_jahre.json", "w"))
+          print(json.dumps(jahre))
+          PY
       - name: Publikation (grafische Fahrpläne SBB) aufbereiten
         continue-on-error: true
         env:
@@ -89,6 +142,19 @@ jobs:
             ARGS=""
             if [ -s roh/schweiz_bahn.json.gz ]; then ARGS="--netz roh/schweiz_bahn.json.gz"; fi
             python tools/pub_wege.py --fahrplan web/data/fahrplan.json.gz --pub web/data/publikation.json.gz $ARGS
+            STD=$(python -c "import gzip,json;print(json.load(gzip.open('web/data/fahrplan.json.gz','rt'))['meta']['end'][:4])")
+            cp web/data/fahrplan.json.gz web/data/fahrplan_$STD.json.gz
+            # weitere in diesem Lauf gebaute Jahre (nächstes Fahrplanjahr): Publikation gegen deren Bahnhofsliste
+            PJ=$(python -c "import gzip,json;print(json.load(gzip.open('web/data/publikation.json.gz','rt'))['meta'].get('jahr') or '')")
+            for J in $(ls roh | sed -n 's/^jahr_\([0-9]\{4\}\)$/\1/p'); do
+              [ "$J" = "$STD" ] && continue
+              [ -s web/data/fahrplan_$J.json.gz ] || continue
+              mkdir -p roh/pubw_$J
+              python tools/build_pub.py --zuege roh/grafapla_${PJ}_zuege.json.gz --fahrplan web/data/fahrplan_$J.json.gz \
+                --stations roh/stations.csv --out roh/pubw_$J --jahr $PJ --nur-ort > /dev/null && \
+                python tools/pub_wege.py --fahrplan web/data/fahrplan_$J.json.gz --pub roh/pubw_$J/publikation.json.gz $ARGS \
+                || echo "Wege $J: Fehler"
+            done
           fi
       - name: Güterzug-Liste (Mo–So, Muster, Achse)
         continue-on-error: true
@@ -135,6 +201,9 @@ jobs:
             gh release create daten --title "Fahrplandaten (automatisch)" \
               --notes "Wird vom Workflow 'Daten und Seite' erzeugt. Siehe stand.json." --target "${{ github.sha }}"
           gh release upload daten web/data/fahrplan.json.gz web/data/stand.json --clobber
+          for f in web/data/fahrplan_*.json.gz web/data/fahrplan_jahre.json; do
+            if [ -s "$f" ]; then gh release upload daten "$f" --clobber; fi
+          done
           if [ -s web/data/publikation.json.gz ]; then gh release upload daten web/data/publikation.json.gz --clobber; fi
           for f in web/data/publikation_*.json.gz web/data/publikation_jahre.json; do
             if [ -s "$f" ]; then gh release upload daten "$f" --clobber; fi
