@@ -13,6 +13,7 @@ Eingaben
 Ausgabe  <out>/publikation.json.gz
   { "meta": {quelle, felder, erzeugt},
     "st_add": [[uic, name, lat, lon, kürzel], …],     // wird an "st" der Jahresdaten angehängt
+    "st_ref": [[index, uic, name, lat, lon, kürzel], …], // benutzte Bahnhöfe der Jahresdaten (Zuordnung per UIC)
     "tr": [[zugnr, kat, felder, vp, [station, an, ab, durchfahrt, …]], …] }
   Zeiten in Minuten ab Mitternacht des Referenztags (Folgetag > 1440), auf 0,1 min.
   vp: Verkehrsperiode(n) wie im grafischen Fahrplan (z. B. "15", "+269*", mehrere mit «|»), Auswertung im Browser.
@@ -309,6 +310,11 @@ meta = dict(quelle=pub.get("quelle", "grafische Fahrpläne SBB"), jahr=a.jahr, p
             zuege={k: sum(1 for t in tr if t[1] == k) for k in "RGL"},
             erzeugt=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             verworfen=dict(verworfen), ueberlappung=dict(mstat), fehlende_kuerzel=dict(sorted(fehlend.items(), key=lambda x: -x[1])[:40]))
+# Bahnhöfe der Jahresdaten, auf die die Züge zeigen, mit UIC: die Seite ordnet damit die Publikation auch einem
+# anderen Fahrplanjahr zu (dessen Bahnhofsliste andere Indizes hat)
+nbase = len(fp["st"])
+used = sorted({t[4][k] for t in tr for k in range(0, len(t[4]), 4) if t[4][k] < nbase})
+st_ref = [[i, *fp["st"][i][:5]] for i in used]
 with gzip.open(f"{a.out}/publikation.json.gz", "wt", encoding="utf-8", compresslevel=9) as f:
-    json.dump(dict(meta=meta, st_add=st_add, tr=tr), f, ensure_ascii=False, separators=(",", ":"))
+    json.dump(dict(meta=meta, st_n=nbase, st_add=st_add, st_ref=st_ref, tr=tr), f, ensure_ascii=False, separators=(",", ":"))
 print(json.dumps(meta, ensure_ascii=False, indent=1))

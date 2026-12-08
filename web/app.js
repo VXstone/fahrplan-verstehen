@@ -44,8 +44,18 @@ async function fetchGz(name) {
   } else text = new TextDecoder().decode(buf);
   return JSON.parse(text);
 }
-async function loadData() {
-  const raw = await fetchGz("fahrplan");
+// Fahrplanjahre (tools: daten.yml): data/fahrplan_jahre.json {standard, jahre:[{jahr,start,end}]}. Standardjahr in
+// fahrplan.json.gz, weitere in fahrplan_<Jahr>.json.gz. Welches geladen ist, bestimmt das gewählte Datum.
+let FJ = null;
+async function loadJahre() {
+  try { const r = await fetch("data/fahrplan_jahre.json"); FJ = r.ok ? await r.json() : null; } catch (e) { FJ = null; }
+  if (!FJ || !FJ.jahre || !FJ.jahre.length) FJ = null;
+  return FJ;
+}
+const jahrFuer = d => FJ ? (FJ.jahre.find(j => d >= j.start && d <= j.end) || null) : null;
+const bereich = () => FJ ? { start: FJ.jahre.reduce((m, j) => j.start < m ? j.start : m, "9999"), end: FJ.jahre.reduce((m, j) => j.end > m ? j.end : m, "0000") } : { start: D.meta.start, end: D.meta.end };
+async function loadData(jahr) {
+  const raw = await fetchGz(!FJ || !jahr || jahr === FJ.standard ? "fahrplan" : "fahrplan_" + jahr);
   const S = raw.st.map(([uic, name, lat, lon, abbr]) => ({ uic, name, lat, lon, abbr }));
   // Wege für Züge ohne Zwischenpunkte (tools/durchfahrt.py): Paar u→v → Zwischenpunkte + Zeitanteile.
   // dw Normalspurnetz, dws Schmalspurnetz (topo-daten), dwf Fahrplangraph für Paare ausserhalb beider Netze
@@ -84,7 +94,8 @@ async function loadData() {
   // Bitfelder als Bytes vorbereiten
   const byFnr = new Map();
   T.forEach(t => { const k = t.fnr; if (!byFnr.has(k)) byFnr.set(k, []); byFnr.get(k).push(t); });
-  D = { meta: raw.meta, S, T, byStation, byFnr, BF: raw.bf, NUR, nVerm, nDW: [raw.dw, raw.dws, raw.dwx, raw.dwf, raw.dwz].reduce((n, l) => n + (l || []).length, 0) };
+  const uicIdx = new Map(S.map((x, k) => [x.uic, k]));
+  D = { jahr: +raw.meta.end.slice(0, 4), meta: raw.meta, S, uicIdx, T, byStation, byFnr, BF: raw.bf, NUR, nVerm, nDW: [raw.dw, raw.dws, raw.dwx, raw.dwf, raw.dwz].reduce((n, l) => n + (l || []).length, 0) };
 }
 // Gleiszahlen je Abschnitt aus VXstone/topo-daten (tools/build_gleise.py): ab["uicA-uicB"] = [min, max, m, region]
 let GL = null;
@@ -132,12 +143,21 @@ async function loadPub() {
     await loadPubJahre();
     const std = PUBJ.standard, j = pubJahr && pubJahr !== std && PUBJ.jahre.includes(pubJahr) ? pubJahr : null;
     const raw = await fetchGz(j ? "publikation_" + j : "publikation");
-    if (nS0 == null) nS0 = D.S.length; else D.S.length = nS0;   // Zusatzstationen des zuvor geladenen Jahres weg
+    if (nS0 == null) nS0 = D.S.length;
+    else { D.S.slice(nS0).forEach(x => D.uicIdx.delete(x.uic)); D.S.length = nS0; }   // Zusatzbahnhöfe der zuvor geladenen Publikation weg
     const base = D.S.length;
-    raw.st_add.forEach(([uic, name, lat, lon, abbr]) => D.S.push({ uic, name, lat, lon, abbr }));
+    // Index in der Publikation → Index in D.S. Mit st_ref per UIC (die Publikation kann gegen ein anderes
+    // Fahrplanjahr gebaut sein); ältere Dateien ohne st_ref: Indizes wie gebaut.
+    let map = null;
+    const add = ([uic, name, lat, lon, abbr]) => { let k = D.uicIdx.get(uic); if (k == null) { k = D.S.length; D.S.push({ uic, name, lat, lon, abbr }); D.uicIdx.set(uic, k); } return k; };
+    if (raw.st_ref && raw.st_n != null) {
+      map = new Map();
+      raw.st_ref.forEach(([i, ...rec]) => map.set(i, add(rec)));
+      raw.st_add.forEach((rec, j) => map.set(raw.st_n + j, add(rec)));
+    } else raw.st_add.forEach(([uic, name, lat, lon, abbr]) => D.S.push({ uic, name, lat, lon, abbr }));
     const T = raw.tr.map(([zug, kat, felder, vp, flat], k) => {
       const st = [], arr = [], dep = [], pass = [];
-      for (let j = 0; j < flat.length; j += 4) { st.push(flat[j]); arr.push(flat[j + 1]); dep.push(flat[j + 2]); pass.push(!!flat[j + 3]); }
+      for (let j = 0; j < flat.length; j += 4) { st.push(map ? map.get(flat[j]) : flat[j]); arr.push(flat[j + 1]); dep.push(flat[j + 2]); pass.push(!!flat[j + 3]); }
       arr[0] = null; dep[dep.length - 1] = null;
       return { i: 1e6 + k, fnr: zug, admin: "PUB", cat: kat, line: PKAT[kat], bf: null, pub: true, kat, felder, vp, VP: String(vp).split("|").map(vpDecode), st, arr, dep, pass };
     });
@@ -216,7 +236,7 @@ const tLabel = t => `${series(t)} ${String(t.fnr).replace(/^0+/, "").replace(/\+
 let nameIdx = null;
 function buildNames() {
   nameIdx = new Map();
-  const dl = $("bhf"); const frag = document.createDocumentFragment();
+  const dl = $("bhf"); dl.innerHTML = ""; const frag = document.createDocumentFragment();
   const served = [...D.byStation.keys()].sort((x, y) => D.S[x].name.localeCompare(D.S[y].name));
   for (const s of served) {
     const S = D.S[s]; nameIdx.set(S.name.toLowerCase(), s); if (S.abbr) nameIdx.set(S.abbr.toLowerCase(), s);
@@ -1082,24 +1102,64 @@ function go() {
   $("inA").value = D.S[a].name; $("inB").value = D.S[b].name; if (v != null) $("inV").value = D.S[v].name;
   recompute(true);
 }
-function setDate(d) {
-  if (d < D.meta.start) d = D.meta.start; if (d > D.meta.end) d = D.meta.end;
+let jahrWechsel = null;
+async function setDate(d) {
+  const b = bereich();
+  if (d < b.start) d = b.start; if (d > b.end) d = b.end;
   state.date = d; $("inD").value = d; $("wtag").textContent = WD[new Date(d + "T12:00:00").getDay()];
+  const j = jahrFuer(d);
+  if (j && j.jahr !== D.jahr) { await wechsleJahr(j.jahr); return; }
   if (state.a != null) recompute(false);
+}
+// Anderes Fahrplanjahr laden: Bahnhöfe der Strecke und Gleis-Overrides über UIC mitnehmen
+async function wechsleJahr(jahr) {
+  if (jahrWechsel) await jahrWechsel;
+  if (D.jahr === jahr) { if (state.a != null) recompute(false); return; }
+  jahrWechsel = (async () => {
+    const u = k => k == null ? null : D.S[k].uic;
+    const keep = { a: u(state.a), b: u(state.b), via: u(state.via) };
+    const single = Object.entries(state.single).map(([k, v]) => { const [x, y] = k.split("-").map(Number); return [u(x), u(y), v]; });
+    $("meldung").textContent = `Lade Fahrplan ${jahr} …`;
+    await loadData(jahr);
+    PUB = null; pubLoading = null; nS0 = null; NET = null;
+    buildNames(); setKopf();
+    if (state.quelle !== "tag") { try { await loadPub(); } catch (e) { state.quelle = "tag"; } showPubJahr(); }
+    const f = uic => uic == null ? null : (D.uicIdx.has(uic) ? D.uicIdx.get(uic) : null);
+    state.single = {};
+    single.forEach(([x, y, v]) => { const a = f(x), b = f(y); if (a != null && b != null) state.single[a + "-" + b] = v; });
+    $("meldung").textContent = "";
+    if (keep.a != null) {
+      const a = f(keep.a), b = f(keep.b), v = f(keep.via);
+      if (a == null || b == null) { state.a = state.b = state.via = null; $("meldung").textContent = `Strecke im Fahrplan ${jahr} nicht vorhanden.`; return; }
+      Object.assign(state, { a, b, via: v }); recompute(false);
+    }
+    if (state.zug) showZug(state.zug, state.zugQuelle || "pub");
+  })();
+  try { await jahrWechsel; } finally { jahrWechsel = null; }
+}
+function setKopf() {
+  const m = D.meta, b = bereich();
+  const mehr = FJ && FJ.jahre.length > 1 ? ` · wählbar ${dateDE(b.start)}–${dateDE(b.end)} (${FJ.jahre.map(j => j.jahr).join(", ")})` : "";
+  $("sub").innerHTML = `Bildfahrplan, Kursbuch, Kreuzungen, Knotenlupe und Anschlüsse für eine frei gewählte Strecke · <b>Fahrplan ${D.jahr}</b> ${dateDE(m.start)}–${dateDE(m.end)} (HRDF, opentransportdata.swiss) · Stand ${esc(m.erzeugt)}${mehr}`;
+  $("inD").min = b.start; $("inD").max = b.end;
 }
 
 (async function init() {
-  try { await Promise.all([loadData(), loadGleise()]); } catch (e) { $("sub").textContent = "Fehler beim Laden: " + e.message; return; }
+  const p0 = new URLSearchParams(location.search);
+  await loadJahre();
+  let d0 = p0.get("datum") || new Date().toISOString().slice(0, 10);
+  if (FJ) { const b = bereich(); if (d0 < b.start) d0 = b.start; if (d0 > b.end) d0 = b.end; }
+  const j0 = jahrFuer(d0);
+  try { await Promise.all([loadData(j0 ? j0.jahr : null), loadGleise()]); } catch (e) { $("sub").textContent = "Fehler beim Laden: " + e.message; return; }
   buildNames();
-  const m = D.meta;
-  $("sub").innerHTML = `Bildfahrplan, Kursbuch, Kreuzungen, Knotenlupe und Anschlüsse für eine frei gewählte Strecke · Fahrplan ${dateDE(m.start)}–${dateDE(m.end)} (HRDF, opentransportdata.swiss) · Stand ${esc(m.erzeugt)}`;
-  $("inD").min = m.start; $("inD").max = m.end;
+  setKopf();
+  const m = bereich();
   $("wahl").addEventListener("submit", e => { e.preventDefault(); go(); });
   $("tausch").onclick = () => { const x = $("inA").value; $("inA").value = $("inB").value; $("inB").value = x; if (state.a != null) go(); };
   $("inD").onchange = () => setDate($("inD").value);
   $("dPrev").onclick = () => setDate(addDays(state.date, -1));
   $("dNext").onclick = () => setDate(addDays(state.date, 1));
-  $("dHeute").onclick = () => setDate(new Date().toISOString().slice(0, 10));
+  $("dHeute").onclick = () => setDate(new Date().toISOString().slice(0, 10));   // setDate wechselt bei Bedarf das Jahr
   document.querySelectorAll("#quelle button").forEach(b => b.onclick = () => setQuelle(b.dataset.q));
   $("pubJahr").onchange = e => setPubJahr(e.target.value);
   $("zugform").addEventListener("submit", e => { e.preventDefault(); const v = $("inZ").value.trim(); if (v) showZug(v, PUB || state.quelle !== "tag" ? "pub" : "pub"); });
