@@ -30,6 +30,8 @@ ap.add_argument("--fahrplan", required=True)
 ap.add_argument("--stations", required=True)
 ap.add_argument("--out", required=True)
 ap.add_argument("--jahr", type=int, default=None, help="Fahrplanjahr der grafischen Fahrpläne (für die Anzeige)")
+ap.add_argument("--nur-ort", action="store_true", help="Reisezüge nur am Laufweg prüfen, nicht an den Zeiten "
+                "(für ein anderes Fahrplanjahr als die HRDF: Zeiten haben sich geändert, die Strecke kaum)")
 a = ap.parse_args()
 
 pub = json.load(gzip.open(a.zuege, "rt", encoding="utf-8"))
@@ -127,6 +129,8 @@ def plausibel(kat, zug, pts):
         near = sum(1 for s, _, _ in pp if min(seg_dist(POS[s], line[i], line[i + 1]) for i in range(len(line) - 1)) <= 1.5)
         if near / len(pp) < 0.8:
             continue
+        if a.nur_ort:
+            return True
         com = [(s, an, ab) for s, an, ab in pts if s in h]
         if not com or sum(1 for s, an, ab in com if min(cd(an, h[s][0]), cd(ab, h[s][1])) <= 3) / len(com) >= 0.6:
             return True
@@ -301,7 +305,7 @@ for (kat, zug), pieces in P.items():
         if len(flat) >= 8:
             tr.append([zug, kat, sorted({pc["feld"] for pc in g}), vp, flat])
 
-meta = dict(quelle=pub.get("quelle", "grafische Fahrpläne SBB"), jahr=a.jahr, felder=len(pub["felder"]),
+meta = dict(quelle=pub.get("quelle", "grafische Fahrpläne SBB"), jahr=a.jahr, pruefung="nur Laufweg" if a.nur_ort else "Laufweg und Zeiten", felder=len(pub["felder"]),
             zuege={k: sum(1 for t in tr if t[1] == k) for k in "RGL"},
             erzeugt=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             verworfen=dict(verworfen), ueberlappung=dict(mstat), fehlende_kuerzel=dict(sorted(fehlend.items(), key=lambda x: -x[1])[:40]))

@@ -100,10 +100,39 @@ function gleiseTopo(a, b) {
 // Kategorien: R Reisezug, G Güterzug, L Lok-/Leerfahrt. VP nach Zeichenerklärung SBB (1 = Mo … 7 = So).
 const PKAT = { R: "Reisezug (publ.)", G: "Güterzug (publ.)", L: "Lok/Leer (publ.)" };
 let PUB = null, pubLoading = null;
+// Jahre der Publikation: data/publikation_jahre.json {standard, jahre}; Standardjahr in publikation.json.gz,
+// weitere in publikation_<Jahr>.json.gz (gleiche HRDF-Stationen, nur st_add je Jahr verschieden)
+let PUBJ = null, pubJahr = null, nS0 = null;
+async function loadPubJahre() {
+  if (PUBJ) return PUBJ;
+  try { const r = await fetch("data/publikation_jahre.json"); PUBJ = r.ok ? await r.json() : null; } catch (e) { PUBJ = null; }
+  if (!PUBJ || !PUBJ.jahre || !PUBJ.jahre.length) PUBJ = { standard: null, jahre: [] };
+  const sel = $("pubJahr"); sel.innerHTML = "";
+  PUBJ.jahre.forEach(j => { const o = document.createElement("option"); o.value = j; o.textContent = "Fahrplan " + j; sel.appendChild(o); });
+  return PUBJ;
+}
+function showPubJahr() {
+  const sel = $("pubJahr");
+  sel.hidden = state.quelle === "tag" || !PUBJ || PUBJ.jahre.length < 2;
+  if (PUB && PUB.meta.jahr) sel.value = PUB.meta.jahr;
+}
+async function setPubJahr(j) {
+  j = j ? +j : null;
+  if (PUB && (PUB.meta.jahr || null) === j) return;
+  PUB = null; pubLoading = null; NET = null; pubJahr = j;
+  $("meldung").textContent = `Lade Publikation ${j || ""} …`;
+  try { await loadPub(); $("meldung").textContent = ""; } catch (e) { $("meldung").textContent = "Publikation nicht verfügbar: " + e.message; }
+  showPubJahr();
+  if (state.zug) showZug(state.zug, state.zugQuelle || "pub");
+  if (state.a != null) recompute(false); else updateURL();
+}
 async function loadPub() {
   if (PUB) return PUB;
   if (!pubLoading) pubLoading = (async () => {
-    const raw = await fetchGz("publikation");
+    await loadPubJahre();
+    const std = PUBJ.standard, j = pubJahr && pubJahr !== std && PUBJ.jahre.includes(pubJahr) ? pubJahr : null;
+    const raw = await fetchGz(j ? "publikation_" + j : "publikation");
+    if (nS0 == null) nS0 = D.S.length; else D.S.length = nS0;   // Zusatzstationen des zuvor geladenen Jahres weg
     const base = D.S.length;
     raw.st_add.forEach(([uic, name, lat, lon, abbr]) => D.S.push({ uic, name, lat, lon, abbr }));
     const T = raw.tr.map(([zug, kat, felder, vp, flat], k) => {
@@ -887,7 +916,9 @@ function drawAN() {
 function pubJahrText() {
   const j = PUB && PUB.meta.jahr, hj = D && D.meta.end ? +D.meta.end.slice(0, 4) : null;
   if (!j) return "Fahrplanperiode";
-  return j !== hj ? `<b>Fahrplan ${j}</b> (Tagesfahrplan ist ${hj}: die grafischen Fahrpläne ${hj} sind noch nicht ausgelesen)` : `Fahrplan ${j}`;
+  if (j === hj) return `Fahrplan ${j}`;
+  if (PUBJ && PUBJ.standard && j !== PUBJ.standard) return `<b>Fahrplan ${j}</b> (Vorjahr; Tagesfahrplan ist ${hj}; Reisezüge nur am Laufweg gegen die HRDF geprüft, nicht an den Zeiten)`;
+  return `<b>Fahrplan ${j}</b> (Tagesfahrplan ist ${hj}: die grafischen Fahrpläne ${hj} sind noch nicht ausgelesen)`;
 }
 function drawVGL() {
   const host = $("vgl"); host.innerHTML = "";
@@ -920,6 +951,7 @@ async function setQuelle(q) {
     $("meldung").textContent = "Lade Publikation (grafische Fahrpläne) …";
     try { await loadPub(); } catch (e) { $("meldung").textContent = "Publikation nicht verfügbar: " + e.message; state.quelle = "tag"; return; }
   }
+  showPubJahr();
   if (state.a != null) recompute(false);
 }
 
@@ -1037,6 +1069,7 @@ function updateURL() {
   if (state.via != null) p.set("ueber", D.S[state.via].name); p.set("datum", state.date);
   if (state.zug) { p.set("zug", nrKey(state.zug)); if (state.zugQuelle === "tag") p.set("zugquelle", "tag"); }
   if (state.quelle !== "tag") p.set("quelle", state.quelle);
+  if (state.quelle !== "tag" && PUB && PUB.meta.jahr && PUBJ && PUB.meta.jahr !== PUBJ.standard) p.set("pubjahr", PUB.meta.jahr);
   const ov = Object.entries(state.single).map(([k, v]) => k + ":" + (v ? 1 : 2)).join(","); if (ov) p.set("gleise", ov);
   try { history.replaceState(null, "", "?" + p.toString()); } catch (e) { /* in eingebetteten Vorschauen nicht erlaubt */ }
 }
@@ -1068,6 +1101,7 @@ function setDate(d) {
   $("dNext").onclick = () => setDate(addDays(state.date, 1));
   $("dHeute").onclick = () => setDate(new Date().toISOString().slice(0, 10));
   document.querySelectorAll("#quelle button").forEach(b => b.onclick = () => setQuelle(b.dataset.q));
+  $("pubJahr").onchange = e => setPubJahr(e.target.value);
   $("zugform").addEventListener("submit", e => { e.preventDefault(); const v = $("inZ").value.trim(); if (v) showZug(v, PUB || state.quelle !== "tag" ? "pub" : "pub"); });
   $("note").innerHTML = "Quelle: HRDF (opentransportdata.swiss), aufbereitet mit VXstone/NGE-fahrplan. Enthält alle Bahnfahrten der Schweizer Fahrplandaten, auch grenznahe Strecken im Ausland. Kilometer: Luftlinie zwischen aufeinanderfolgenden Halte- und Durchfahrtspunkten. Durchfahrtszeiten ohne Angabe linear geschätzt. Züge ohne Zwischenpunkte (z. B. IC Bern–Thun) bekommen vermutete Durchfahrten: Weg des Zuges in der Publikation (grafische Fahrpläne, Regelweg), sonst schnellster Weg im Gleisnetz von VXstone/topo-daten (OSM; im Ausland über den Fahrplan) (" + (D.nDW || 0) + " Abschnitte, " + (D.nVerm || 0).toLocaleString("de-CH") + " Lücken gefüllt); im Zugfeld mit ~ markiert. Gleiszahlen je Abschnitt aus VXstone/topo-daten (Regionen " + (GL ? Object.keys(GL.meta.regionen).join(", ") : "–") + "; Daten © OpenStreetMap-Mitwirkende, ODbL), übrige Abschnitte aus Begegnungen geschätzt. Durchbindungen nach gleicher Zugnummer; Wenden (↺) sind Vermutungen. «Publikation», «Vergleich» und Güterzüge: grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur, Fahrplan & Netzdesign); Lizenz bzw. Nutzungsbedingungen ungeklärt.";
   const p = new URLSearchParams(location.search);
@@ -1077,7 +1111,8 @@ function setDate(d) {
   if (p.get("gleise")) p.get("gleise").split(",").forEach(x => { const [k, v] = x.split(":"); state.single[k] = v === "1"; });
   if (!(p.get("von") && p.get("nach"))) { const m = $("meldung"); m.appendChild(h("span", "Beispiele: ", "muted"));
     [["Andelot", "Saint-Claude"], ["Neuchâtel", "Frasne"], ["Biel/Bienne", "Moutier"], ["Bern", "Thun"]].forEach(([x, y]) => { const b = h("button", esc(x + " – " + y), "chip"); b.onclick = () => { $("inA").value = x; $("inB").value = y; $("inV").value = ""; go(); }; m.appendChild(b); }); }
-  if (["pub", "vgl"].includes(p.get("quelle"))) { state.quelle = p.get("quelle"); document.querySelectorAll("#quelle button").forEach(b => b.setAttribute("aria-pressed", b.dataset.q === state.quelle)); try { await loadPub(); } catch (e) { state.quelle = "tag"; } }
+  if (p.get("pubjahr")) pubJahr = +p.get("pubjahr");
+  if (["pub", "vgl"].includes(p.get("quelle"))) { state.quelle = p.get("quelle"); document.querySelectorAll("#quelle button").forEach(b => b.setAttribute("aria-pressed", b.dataset.q === state.quelle)); try { await loadPub(); } catch (e) { state.quelle = "tag"; } showPubJahr(); }
   if (p.get("zug")) { $("inZ").value = p.get("zug"); showZug(p.get("zug"), p.get("zugquelle") || "pub"); }
   if (p.get("von") && p.get("nach")) { $("inA").value = p.get("von"); $("inB").value = p.get("nach"); $("inV").value = p.get("ueber") || ""; const keep = { ...state.single }; go(); if (Object.keys(keep).length) { state.single = keep; recompute(false); } }
 })();

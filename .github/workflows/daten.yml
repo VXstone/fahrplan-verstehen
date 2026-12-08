@@ -68,8 +68,20 @@ jobs:
           [ -n "$PUBJAHR" ] || { echo "keine grafischen Fahrpläne gefunden"; exit 1; }
           echo "Publikation: Fahrplan $PUBJAHR (HRDF $JAHR)"
           gh release download fahrplandaten -R VXstone/NGE-fahrplan -p stations.csv -D roh --clobber
+          NUR=""; [ "$PUBJAHR" = "$JAHR" ] || NUR="--nur-ort"   # anderes Jahr als die HRDF: Zeiten nicht prüfen
           python tools/build_pub.py --zuege roh/grafapla_${PUBJAHR}_zuege.json.gz --fahrplan web/data/fahrplan.json.gz \
-            --stations roh/stations.csv --out web/data --jahr $PUBJAHR
+            --stations roh/stations.csv --out web/data --jahr $PUBJAHR $NUR
+          # Vorjahr zusätzlich (Jahreswahl auf der Seite, z. B. Strecken mit Totalsperre im aktuellen Jahr)
+          JAHRE="$PUBJAHR"
+          V=$((PUBJAHR-1))
+          if gh release download grafapla-$V -R VXstone/NGE-fahrplan -p "grafapla_${V}_zuege.json.gz" -D roh --clobber; then
+            mkdir -p roh/pub_$V
+            python tools/build_pub.py --zuege roh/grafapla_${V}_zuege.json.gz --fahrplan web/data/fahrplan.json.gz \
+              --stations roh/stations.csv --out roh/pub_$V --jahr $V --nur-ort > /dev/null \
+              && mv roh/pub_$V/publikation.json.gz web/data/publikation_$V.json.gz && JAHRE="$JAHRE,$V"
+          fi
+          printf '{"standard":%s,"jahre":[%s]}' "$PUBJAHR" "$JAHRE" > web/data/publikation_jahre.json
+          cat web/data/publikation_jahre.json
       - name: Weg je Zug aus der Publikation (Grundgerüst für vermutete Durchfahrten)
         continue-on-error: true
         run: |
@@ -124,6 +136,9 @@ jobs:
               --notes "Wird vom Workflow 'Daten und Seite' erzeugt. Siehe stand.json." --target "${{ github.sha }}"
           gh release upload daten web/data/fahrplan.json.gz web/data/stand.json --clobber
           if [ -s web/data/publikation.json.gz ]; then gh release upload daten web/data/publikation.json.gz --clobber; fi
+          for f in web/data/publikation_*.json.gz web/data/publikation_jahre.json; do
+            if [ -s "$f" ]; then gh release upload daten "$f" --clobber; fi
+          done
           for f in gueterzuege.json gueterzuege.csv gueterzuege.xlsx gleise.json gueterabschnitte.csv; do
             if [ -s web/data/$f ]; then gh release upload daten web/data/$f --clobber; fi
           done
