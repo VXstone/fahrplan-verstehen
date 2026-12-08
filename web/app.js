@@ -883,12 +883,18 @@ function drawAN() {
 }
 
 // ---------------- Vergleich Tag ↔ Publikation ----------------
+// Jahr der Publikation; weicht es vom HRDF-Jahr ab (Dezember vor dem Fahrplanwechsel), deutlich sagen
+function pubJahrText() {
+  const j = PUB && PUB.meta.jahr, hj = D && D.meta.end ? +D.meta.end.slice(0, 4) : null;
+  if (!j) return "Fahrplanperiode";
+  return j !== hj ? `<b>Fahrplan ${j}</b> (Tagesfahrplan ist ${hj}: die grafischen Fahrpläne ${hj} sind noch nicht ausgelesen)` : `Fahrplan ${j}`;
+}
 function drawVGL() {
   const host = $("vgl"); host.innerHTML = "";
   if (state.quelle === "tag" || !PUB) return;
   const m = PUB.meta;
   if (state.quelle === "pub") {
-    host.appendChild(h("p", `Publizierter Fahrplan aus den grafischen Fahrplänen (Quelle: grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur, Fahrplan & Netzdesign); Lizenz bzw. Nutzungsbedingungen ungeklärt; Fahrplanperiode, ${m.felder} Fahrplanfelder, Stand ${esc(m.erzeugt)}). Gezeigt sind alle Züge, deren Verkehrsperiode den Wochentag des gewählten Datums enthält; eidg. Feiertage zählen als Sonntag. Baustellen und Tagesänderungen sind darin <b>nicht</b> enthalten – dafür «Vergleich».`, "note"));
+    host.appendChild(h("p", `Publizierter Fahrplan aus den grafischen Fahrplänen (Quelle: grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur, Fahrplan & Netzdesign); Lizenz bzw. Nutzungsbedingungen ungeklärt; ${pubJahrText()}, ${m.felder} Fahrplanfelder, Stand ${esc(m.erzeugt)}). Gezeigt sind alle Züge, deren Verkehrsperiode den Wochentag des gewählten Datums enthält; eidg. Feiertage zählen als Sonntag. Baustellen und Tagesänderungen sind darin <b>nicht</b> enthalten – dafür «Vergleich».`, "note"));
     return;
   }
   if (!VGLSTAT) return;
@@ -1013,7 +1019,7 @@ function recompute(scroll) {
   if (!C) { $("haupt").hidden = true; $("meldung").textContent = "Keine Fahrten gefunden, die diese Bahnhöfe verbinden. Versuche einen Bahnhof bei «Über»."; return; }
   $("haupt").hidden = false; sel = null;
   const d = state.date, wd = WD[new Date(d + "T12:00:00").getDay()];
-  const qtxt = { tag: "", pub: ` · Publikation (grafischer Fahrplan) für ${WTAG[syfaDay(d) % 7]}`, vgl: " · Vergleich mit Publikation" }[state.quelle];
+  const qtxt = { tag: "", pub: ` · Publikation (grafischer Fahrplan${PUB && PUB.meta.jahr ? " " + PUB.meta.jahr : ""}) für ${WTAG[syfaDay(d) % 7]}`, vgl: " · Vergleich mit Publikation" }[state.quelle];
   $("titel").textContent = `${D.S[state.a].name} → ${D.S[state.b].name}${state.via != null ? " über " + D.S[state.via].name : ""} · ${wd} ${dateDE(d)}${qtxt}`;
   let msg = `${C.runs.length} Fahrten auf ${Math.round(C.km[C.km.length - 1])} km`;
   drawVGL();

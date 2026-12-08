@@ -29,6 +29,7 @@ ap.add_argument("--zuege", required=True)
 ap.add_argument("--fahrplan", required=True)
 ap.add_argument("--stations", required=True)
 ap.add_argument("--out", required=True)
+ap.add_argument("--jahr", type=int, default=None, help="Fahrplanjahr der grafischen Fahrpläne (für die Anzeige)")
 a = ap.parse_args()
 
 pub = json.load(gzip.open(a.zuege, "rt", encoding="utf-8"))
@@ -300,7 +301,7 @@ for (kat, zug), pieces in P.items():
         if len(flat) >= 8:
             tr.append([zug, kat, sorted({pc["feld"] for pc in g}), vp, flat])
 
-meta = dict(quelle=pub.get("quelle", "grafische Fahrpläne SBB"), felder=len(pub["felder"]),
+meta = dict(quelle=pub.get("quelle", "grafische Fahrpläne SBB"), jahr=a.jahr, felder=len(pub["felder"]),
             zuege={k: sum(1 for t in tr if t[1] == k) for k in "RGL"},
             erzeugt=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             verworfen=dict(verworfen), ueberlappung=dict(mstat), fehlende_kuerzel=dict(sorted(fehlend.items(), key=lambda x: -x[1])[:40]))

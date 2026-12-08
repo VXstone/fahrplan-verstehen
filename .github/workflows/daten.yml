@@ -58,10 +58,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           JAHR=$(python -c "import gzip,json;print(json.load(gzip.open('web/data/fahrplan.json.gz','rt'))['meta']['end'][:4])")
-          gh release download grafapla-$JAHR -R VXstone/NGE-fahrplan -p "grafapla_${JAHR}_zuege.json.gz" -D roh --clobber
+          # Grafische Fahrpläne des HRDF-Jahres; gibt es sie (noch) nicht (z. B. im Dezember vor dem Fahrplanwechsel),
+          # das neueste vorhandene Jahr davor nehmen – die Seite zeigt das Jahr der Publikation an.
+          PUBJAHR=""
+          for J in $JAHR $((JAHR-1)) $((JAHR-2)); do
+            if gh release download grafapla-$J -R VXstone/NGE-fahrplan -p "grafapla_${J}_zuege.json.gz" -D roh --clobber; then PUBJAHR=$J; break; fi
+            echo "grafapla-$J nicht vorhanden"
+          done
+          [ -n "$PUBJAHR" ] || { echo "keine grafischen Fahrpläne gefunden"; exit 1; }
+          echo "Publikation: Fahrplan $PUBJAHR (HRDF $JAHR)"
           gh release download fahrplandaten -R VXstone/NGE-fahrplan -p stations.csv -D roh --clobber
-          python tools/build_pub.py --zuege roh/grafapla_${JAHR}_zuege.json.gz --fahrplan web/data/fahrplan.json.gz \
-            --stations roh/stations.csv --out web/data
+          python tools/build_pub.py --zuege roh/grafapla_${PUBJAHR}_zuege.json.gz --fahrplan web/data/fahrplan.json.gz \
+            --stations roh/stations.csv --out web/data --jahr $PUBJAHR
       - name: Weg je Zug aus der Publikation (Grundgerüst für vermutete Durchfahrten)
         continue-on-error: true
         run: |
