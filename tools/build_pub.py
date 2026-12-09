@@ -17,6 +17,8 @@ Ausgabe  <out>/publikation.json.gz
     "tr": [[zugnr, kat, felder, vp, [station, an, ab, durchfahrt, …]], …] }
   Zeiten in Minuten ab Mitternacht des Referenztags (Folgetag > 1440), auf 0,1 min.
   vp: Verkehrsperiode(n) wie im grafischen Fahrplan (z. B. "15", "+269*", mehrere mit «|»), Auswertung im Browser.
+  Eine Nummer kann mehrere Läufe haben, u. a. Varianten mit anderer VP und Lage (Schritt H, z. B. 6147 VP 669/759):
+  der Leser (NGE-fahrplan grafapla_parse) liefert sie je Feld getrennt, hier werden sie über die Felder verbunden.
 """
 import argparse
 import csv
@@ -83,6 +85,11 @@ def cd(x, y):
     return min(d, 1440 - d)
 
 
+def basis_vp(pc):
+    """VP eines Stücks ohne Folgetag-/Vortag-Zeichen («+15» und «15» sind derselbe Zug über Mitternacht)."""
+    return {v.lstrip("+-") for v in pc["vps"] if v}
+
+
 # Stücke je Fahrplanfeld sammeln, nur anschliessende Stücke gleicher Nummer verbinden
 P = defaultdict(list)
 for f in pub["felder"]:
@@ -90,6 +97,11 @@ for f in pub["felder"]:
         for z in blk["zuege"]:
             P[(kat, z["zug"])].append(dict(feld=f["feld"], vps=z.get("vps") or {z["vp"]: 1},
                                            pts=[(s, an % 1440, ab % 1440) for s, an, ab in z["halte"]]))
+# Schritt H: dieselbe Nummer mehrmals im selben Feld mit anderer VP = Varianten (der Leser trennt sie nur bei anderer
+# Lage, z. B. 6147 VP 669/759, 5′ versetzt). Mehrfach mit gleicher VP (RhB, Seiten) bleibt wie bisher.
+for pieces in P.values():
+    for pc in pieces:
+        pc["variante"] = any(x is not pc and x["feld"] == pc["feld"] and not basis_vp(x) & basis_vp(pc) for x in pieces)
 verworfen = defaultdict(int)
 
 
@@ -152,30 +164,112 @@ def cluster(pieces):
     return groups
 
 
-def join_clusters(groups):
+def join_clusters(groups, getrennt=False):
     """Teilstücke derselben Nummer verbinden, wenn sie zeitlich aneinander passen (Feldwechsel mit
-    anderem Kürzel am Übergang): Lücke ≤ 60 min, keine Station mit widersprüchlicher Zeit."""
+    anderem Kürzel am Übergang): Lücke ≤ 60 min, keine Station mit widersprüchlicher Zeit. Von allen möglichen
+    Verbindungen zuerst die mit gleicher VP, dann die mit der kleinsten Lücke (Schritt H; vorher die erste gefundene,
+    was Bruchstücke wie Basel RB Nordkopf–Hagnau oft allein liess)."""
     def span(g):
         ts = unwrap([x for pc in g for x in pc["pts"]])
         return ts[0][1], ts[-1][2], {s: an for s, an, _ in ts}
-    changed = True
-    while changed and len(groups) > 1:
-        changed = False
+
+    def vp(g):
+        return set().union(*(basis_vp(pc) for pc in g))
+    while len(groups) > 1:
+        best = None
         for i in range(len(groups)):
+            a0, a1, sa = span(groups[i])
             for j in range(len(groups)):
                 if i == j:
                     continue
-                a0, a1, sa = span(groups[i])
                 b0, b1, sb = span(groups[j])
                 gap = (b0 - a1) % 1440
+                if getrennt and {pc["feld"] for pc in groups[i]} & {pc["feld"] for pc in groups[j]}:
+                    continue    # Varianten: nie zwei Stücke desselben Felds in einem Lauf
                 if gap <= 60 and not any(s in sa and cd(sa[s], t) > 3 for s, t in sb.items()):
-                    groups[i] += groups[j]
-                    groups.pop(j)
-                    changed = True
-                    break
-            if changed:
-                break
+                    k = (not vp(groups[i]) & vp(groups[j]), gap)
+                    if best is None or k < best[0]:
+                        best = (k, i, j)
+        if best is None:
+            break
+        _, i, j = best
+        groups[i] += groups[j]
+        groups.pop(j)
     return groups
+
+
+def widerspruch(p1, p2, tol=3, rand=10):
+    """Zwei Stücke widersprechen sich, wenn sie im gemeinsamen Zeitfenster (± rand) an einem gemeinsamen
+    Betriebspunkt mehr als tol Minuten auseinander liegen (Halt als Intervall An–Ab)."""
+    T1, T2 = unwrap(p1["pts"]), unwrap(p2["pts"])
+    m1 = (T1[0][1] + T1[-1][2]) / 2
+    sh = min((-1440, 0, 1440), key=lambda k: abs((T2[0][1] + T2[-1][2]) / 2 + k - m1))
+    T2 = [(s, an + sh, ab + sh) for s, an, ab in T2]
+    lo = max(T1[0][1], T2[0][1]) - rand
+    hi = min(T1[-1][2], T2[-1][2]) + rand
+    if hi < lo:
+        return False
+    for s in {x[0] for x in T1} & {x[0] for x in T2}:
+        a = [(an, ab) for s2, an, ab in T1 if s2 == s and lo <= ab and an <= hi]
+        b = [(an, ab) for s2, an, ab in T2 if s2 == s and lo <= ab and an <= hi]
+        if a and b and min(max(0.0, a1 - b2, a2 - b1) for a1, b1 in a for a2, b2 in b) > tol:
+            return True
+    return False
+
+
+def varianten(haupt, var):
+    """Schritt H – gleiche Nummer, andere VP und Lage. Varianten-Stücke (aus Feldern, in denen die Nummer mehrmals
+    mit anderer VP vorkommt) werden zu Varianten gruppiert: nie zwei Stücke desselben Felds, nie widersprechende,
+    bei mehreren Möglichkeiten die zeitlich nächste, dann gleiche VP. Jede Variante übernimmt aus der Hauptgruppe, die
+    sie berührt, die Stücke, die ihr nicht widersprechen: Varianten weichen oft nur auf einem Teil ab (40055: VP 25*
+    in Feld 521 langsamer als 67*), der gemeinsame Rest ist nur einmal gezeichnet. Eine Hauptgruppe mit Varianten
+    erscheint nicht mehr allein, nur ihre Stücke, die keiner Variante passen.
+    Ergebnis: [(Stücke, VP oder None)], Hauptgruppen ohne Varianten unverändert."""
+    vs = []
+    for pc in sorted(var, key=lambda p: -len(p["pts"])):
+        hit = [v for v in vs if all(pc["feld"] != x["feld"] and not widerspruch(pc, x) for x in v)
+               and any(a == b and cd(ta, tb) <= 3 for a, ta, _ in pc["pts"] for x in v for b, tb, _ in x["pts"])]
+        if not hit:
+            vs.append([pc])
+            continue
+        # zuerst nach Lage: die VP-Beschriftung hängt in einzelnen Feldern an der falschen Linie (42671 in 540/541)
+        hit.sort(key=lambda v: (round(abweichung(pc, v), 1), not basis_vp(pc) & basis_vp_g(v)))
+        hit[0].append(pc)
+    vs = join_clusters(vs, getrennt=True)
+    out, benutzt = [], defaultdict(set)
+    for v in vs:
+        vp = basis_vp_g(v)
+        fv = {pc["feld"] for pc in v}
+        h = [i for i, g in enumerate(haupt) if beruehrt(v, g)]
+        dazu = [pc for i in h for pc in haupt[i] if pc["feld"] not in fv and not any(widerspruch(pc, x) for x in v)]
+        for i in h:
+            benutzt[i] |= {id(pc) for pc in dazu} | {-1}
+        out.append((v + dazu, vp))
+    for i, g in enumerate(haupt):
+        if i not in benutzt:
+            out.append((g, None))
+            continue
+        rest = [pc for pc in g if id(pc) not in benutzt[i]]
+        if rest:
+            out.append((rest, None))
+    return out
+
+
+def beruehrt(v, g):
+    """Variante v und Hauptgruppe g gehören zusammen: gemeinsamer Betriebspunkt ±3′ oder Anschluss ≤ 60′."""
+    if any(a == b and cd(ta, tb) <= 3 for x in v for a, ta, _ in x["pts"] for y in g for b, tb, _ in y["pts"]):
+        return True
+    tv, tg = unwrap([p for x in v for p in x["pts"]]), unwrap([p for y in g for p in y["pts"]])
+    return (tg[0][1] - tv[-1][2]) % 1440 <= 60 or (tv[0][1] - tg[-1][2]) % 1440 <= 60
+
+
+def abweichung(pc, g):
+    ds = [cd(ta, tb) for a, ta, _ in pc["pts"] for x in g for b, tb, _ in x["pts"] if a == b and cd(ta, tb) <= 3]
+    return sum(ds) / len(ds) if ds else 99
+
+
+def basis_vp_g(g):
+    return set().union(*(basis_vp(pc) for pc in g))
 
 
 def unwrap(pts):
@@ -285,7 +379,11 @@ mstat = defaultdict(int)
 for (kat, zug), pieces in P.items():
     good = [pc for pc in pieces if plausibel(kat, zug, pc["pts"])]
     verworfen[kat] += len(pieces) - len(good)
-    for g in join_clusters(cluster(good)):
+    haupt = join_clusters(cluster([pc for pc in good if not pc["variante"]]))
+    var = [pc for pc in good if pc["variante"]]
+    laeufe = varianten(haupt, var) if var else [(g, None) for g in haupt]
+    mstat["varianten"] += sum(1 for _, v in laeufe if v)
+    for g, nur_vp in laeufe:
         pts = merge(g, mstat)
         if len(pts) < 2:
             continue
@@ -293,7 +391,8 @@ for (kat, zug), pieces in P.items():
         vps = defaultdict(int)
         for pc in g:
             for v, n in pc["vps"].items():
-                vps[v] += n
+                if not nur_vp or v.lstrip("+-") in nur_vp:
+                    vps[v] += n
         # Teilstücke können verschiedene VP tragen (z. B. 15* und 57*): alle behalten, im Browser vereinigt
         base = sorted({v for v in vps if v and v[0] not in "+-"})
         vp = "|".join(base) if base else "|".join(sorted({v for v in vps if v}))
