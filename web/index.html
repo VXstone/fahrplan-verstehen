@@ -28,6 +28,15 @@
   </span>
   <select id="pubJahr" title="Jahr der grafischen Fahrpläne (Publikation)" hidden></select>
 </div>
+<div class="datum" id="pubtag" hidden>
+  <span class="muted">Publikation für</span>
+  <span class="ctl" id="wtagWahl" title="Die grafischen Fahrpläne kennen nur Verkehrsperioden (Wochentage), kein Datum">
+    <button type="button" data-w="">wie Datum</button><button type="button" data-w="1">Mo</button><button type="button" data-w="2">Di</button><button type="button" data-w="3">Mi</button><button type="button" data-w="4">Do</button><button type="button" data-w="5">Fr</button><button type="button" data-w="6">Sa</button><button type="button" data-w="7">So</button><button type="button" data-w="wt" title="Züge, die Di, Mi und Do verkehren">Werktag typisch</button>
+  </span>
+  <span class="ctl" id="zwWahl" title="Verkehrsperiode mit * = verkehrt nur während eines Teils der Fahrplanperiode">
+    <span class="muted" style="margin-right:4px">zeitweise (*)</span><button type="button" data-zw="normal">normal</button><button type="button" data-zw="abg">abgesetzt</button><button type="button" data-zw="aus">ausblenden</button>
+  </span>
+</div>
 <form id="zugform" class="datum" autocomplete="off" style="margin-top:4px">
   <label class="muted" for="inZ">Zug</label><input id="inZ" placeholder="Zugnummer, z.B. 60102" style="width:170px">
   <button type="submit" class="chip">Zuglauf zeigen</button>

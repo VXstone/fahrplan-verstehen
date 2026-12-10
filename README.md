@@ -11,8 +11,11 @@ dann zeigt die Seite für diesen Tag:
 - **Kreuzungen** auf eingleisigen Abschnitten mit Puffer je Richtung.
 - **Anschlüsse** an einem wählbaren Bahnhof.
 - **Publikation / Vergleich**: Umschalter neben dem Datum. «Publikation» zeigt den publizierten Fahrplan aus den
-  grafischen Fahrplänen der SBB (mit **Güterzügen** und Lok-/Leerfahrten) für den Wochentag des gewählten Datums.
-  «Vergleich» legt den Tagesfahrplan (HRDF) über die Publikation: wie publiziert, abweichend (> 3′),
+  grafischen Fahrplänen der SBB (mit **Güterzügen** und Lok-/Leerfahrten) für einen Wochentag: «wie Datum»
+  (Feiertag = So), Mo … So oder «Werktag typisch» (Züge, die Di, Mi und Do verkehren). Züge mit Verkehrsperiode «*»
+  (nur zeitweise) lassen sich normal, abgesetzt (blass, im Kursbuch mit *) oder gar nicht zeigen.
+  URL: `wtag=1…7|wt`, `zw=normal|aus` (Standard abgesetzt); gilt auch für den Zuglauf `?zug=<nr>&wtag=…`,
+  mit dem die Güterzug-Tabelle verlinkt (erster Verkehrstag des Zugs). «Vergleich» legt den Tagesfahrplan (HRDF) über die Publikation: wie publiziert, abweichend (> 3′),
   publiziert aber heute nicht, heute zusätzlich – mit Liste.
 
 Seite: GitHub Pages dieses Repos. Alles läuft im Browser, ohne Server.

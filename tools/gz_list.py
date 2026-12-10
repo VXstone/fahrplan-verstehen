@@ -221,7 +221,8 @@ def write_xlsx(rows, path, meta):
         line = []
         for _, k in SPALTEN:
             if k is None:
-                line.append(f'=HYPERLINK("{ZUGLAUF}"&A{i},"Karte ↗")')
+                # wtag = erster Verkehrstag (Spalten I–O): die Seite zeigt dann die Variante, die an diesem Wochentag verkehrt
+                line.append(f'=HYPERLINK("{ZUGLAUF}"&A{i}&"&wtag="&MATCH("x",I{i}:O{i},0),"Karte ↗")')
             else:
                 line.append(r[k] if r[k] != "" else None)
         ws.append(line)
