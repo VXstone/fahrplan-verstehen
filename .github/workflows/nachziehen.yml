@@ -1,0 +1,42 @@
+name: Nachziehen
+
+# Stündlich: gibt es in VXstone/NGE-fahrplan neuere grafische Fahrpläne (grafapla-<Jahr>) als die zuletzt gebaute
+# Publikation im Release «daten», und läuft dort gerade kein Lauf «Grafische Fahrplaene» mehr, dann «Daten und Seite»
+# starten. So muss nach einem Merge niemand mehr von Hand anstossen (ein Repo kann das andere ohne eigenen Schlüssel
+# nicht direkt auslösen; lesen geht).
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  pruefen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Vergleichen und anstossen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          laeuft=$(gh api "repos/VXstone/NGE-fahrplan/actions/workflows/grafapla.yml/runs?per_page=20" \
+                   --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          if [ "$laeuft" != "0" ]; then echo "grafapla läuft noch ($laeuft) – nächste Stunde"; exit 0; fi
+          daten_laeuft=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/daten.yml/runs?per_page=10" \
+                   --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          if [ "$daten_laeuft" != "0" ]; then echo "«Daten und Seite» läuft schon"; exit 0; fi
+          gebaut=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/daten" \
+                   --jq '[.assets[] | select(.name | startswith("publikation")) | .updated_at] | min // ""')
+          neu=$(gh api "repos/VXstone/NGE-fahrplan/releases?per_page=30" \
+                   --jq '[.[] | select(.tag_name | startswith("grafapla-")) | .assets[] | select(.name | endswith("_zuege.json.gz")) | .updated_at] | max // ""')
+          echo "Publikation gebaut: $gebaut · grafapla neuestes: $neu"
+          if [ -n "$neu" ] && [[ "$neu" > "$gebaut" ]]; then
+            echo "neuere grafische Fahrpläne → «Daten und Seite» starten"
+            gh workflow run daten.yml -R "$GITHUB_REPOSITORY" --ref main
+          else
+            echo "nichts zu tun"
+          fi
