@@ -123,7 +123,7 @@ async function loadPubJahre() {
   return PUBJ;
 }
 function showPubTag() {
-  const zugPub = state.zug && state.zugQuelle !== "tag";
+  const zugPub = (state.zug && state.zugQuelle !== "tag") || state.gv;
   $("pubtag").hidden = !(state.quelle !== "tag" || zugPub);
   $("wtagWahl").hidden = state.quelle === "vgl" && !zugPub;
   document.querySelectorAll("#wtagWahl button").forEach(b => b.setAttribute("aria-pressed", (b.dataset.w || null) === (state.wtag == null ? null : String(state.wtag))));
@@ -133,6 +133,7 @@ function showPubTag() {
 }
 function pubTagNeu() {
   showPubTag();
+  if (state.gv) drawGV();
   if (state.zug) showZug(state.zug, state.zugQuelle || "pub");
   if (state.a != null) recompute(false); else updateURL();
 }
@@ -145,10 +146,13 @@ function showPubJahr() {
 async function setPubJahr(j) {
   j = j ? +j : null;
   if (PUB && (PUB.meta.jahr || null) === j) return;
-  PUB = null; pubLoading = null; NET = null; pubJahr = j;
+  const fixU = fixUic();   // feste Strecke über UIC mitnehmen (Zusatzbahnhöfe der Publikation bekommen neue Indizes)
+  PUB = null; pubLoading = null; NET = null; pubJahr = j; GVM = null;
   $("meldung").textContent = `Lade Publikation ${j || ""} …`;
   try { await loadPub(); $("meldung").textContent = ""; } catch (e) { $("meldung").textContent = "Publikation nicht verfügbar: " + e.message; }
+  fixAus(fixU);
   showPubJahr();
+  if (state.gv) drawGV();
   if (state.zug) showZug(state.zug, state.zugQuelle || "pub");
   if (state.a != null) recompute(false); else updateURL();
 }
@@ -230,16 +234,16 @@ function syfaDay(date) {
 // Tag der Publikation: state.wtag = 1 (Mo) … 7 (So), "wt" (Werktag typisch = Di, Mi und Do) oder null (Wochentag des
 // Datums, eidg. Feiertag = So). Im «Vergleich» gilt immer das Datum (abgeglichen wird mit dem Tagesfahrplan).
 const pubSel = () => state.quelle === "vgl" ? null : state.wtag;
-function pubSelText(date) {
-  const w = pubSel();
+function pubSelText(date, w = pubSel()) {
   if (w === "wt") return "Werktag typisch (Di–Do)";
   if (w) return WTAG[w % 7];
   const s = syfaDay(date), wd = new Date(date + "T12:00:00Z").getUTCDay() || 7;
   return WTAG[s % 7] + (s !== wd ? " (Feiertag)" : "");
 }
 // 0 = verkehrt nicht, 1 = verkehrt, 2 = verkehrt nur mit einer VP «*» (zeitweise)
-function pubMatch(t, date) {
-  const w = pubSel();
+function pubMatch(t, date) { return pubMatchW(t, date, pubSel()); }
+// w wie state.wtag (1–7, "wt", null = Datum); die Ansicht Güterverkehr ruft das mit eigenem Tag auf
+function pubMatchW(t, date, w) {
   const at = day => { let r = 0;   // day: Wochentag 1–7 des gewählten Tages
     for (const v of t.VP) { const ok = !v.tage.length || v.tage.includes(((day - 1 - v.folgetag) % 7 + 7) % 7 + 1);
       if (ok) { if (!v.begrenzt) return 1; r = 2; } }
@@ -424,7 +428,15 @@ function dayTrips(date, stationSet, src) {
 
 // ---------------- Modell für Strecke + Tag ----------------
 let C = null;          // aktuelles Modell
-const state = { a: null, b: null, via: null, date: null, single: {}, quelle: "tag", wtag: null, zw: "abg" };
+const state = { a: null, b: null, via: null, date: null, single: {}, quelle: "tag", wtag: null, zw: "abg", fix: null, gv: false };
+// feste Strecke als UIC-Liste sichern / wiederherstellen (Indizes der Publikations-Bahnhöfe ändern sich beim Neuladen)
+const fixUic = () => state.fix ? state.fix.map(s => D.S[s].uic) : null;
+function fixAus(us) {
+  if (!us) return;
+  const ids = us.map(u => D.uicIdx.get(u));
+  if (ids.some(x => x == null)) { state.fix = null; state.a = state.b = null; $("haupt").hidden = true; return; }
+  state.fix = ids; state.a = ids[0]; state.b = ids[ids.length - 1]; state.via = null;
+}
 const nrKey = f => String(f).replace(/^0+/, "").replace(/\+\d+$/, "").replace(/[A-Za-z]+$/, "");
 const VGL = { gleich: "wie publiziert", abw: "abweichend (> 3′)", nurP: "publiziert, verkehrt heute nicht", nurT: "verkehrt, nicht publiziert", G: "Güterzug (nur Publikation)", L: "Lok/Leer (nur Publikation)" };
 // Tagesfahrplan (HRDF) und Publikation über die Zugnummer abgleichen
@@ -474,7 +486,8 @@ let VGLSTAT = null;
 let on = {}, scale = 1, sel = null, SER = {}, SERIES = [];
 
 function model() {
-  const cor = buildCorridor(state.a, state.b, state.via);
+  // feste Strecke (aus der Ansicht Güterverkehr: Abschnitt mit dem Laufweg der Güterzüge verlängert), sonst gesucht
+  const cor = state.fix ? { ids: state.fix.slice(), variants: [], n: 0, fest: true } : buildCorridor(state.a, state.b, state.via);
   if (!cor) return null;
   const ids = cor.ids; const idx = new Map(ids.map((s, i) => [s, i]));
   const km = [0]; for (let i = 1; i < ids.length; i++) km.push(km[i - 1] + Math.max(0.3, hav(D.S[ids[i - 1]], D.S[ids[i]])));
@@ -1104,6 +1117,257 @@ async function showZug(nr, quelle, idx) {
   host.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+// ---------------- Güterverkehr: Netz der Güterzüge ----------------
+// Abschnitt = zwei aufeinanderfolgende Betriebspunkte eines Güterzugs der Publikation (wie tools/build_gleise.py →
+// gueterabschnitte.csv); Breite = Güterzüge an diesem Tag. Güterzug = Regel der Güterzug-Tabelle (tools/gz_list.py):
+// G 4xxxx–6xxxx, bei RhB und MGB jede G-Linie. Achse je Zugnummer aus gueterzuege.json (Achsen aller Zeilen der Nummer).
+const GVGR = [["Gotthard", "--s2"], ["Lötschberg", "--s3"], ["Simplon", "--s7"], ["Luino / Chiasso", "--s4"],
+  ["ohne Alpenachse", "--s1"], ["RhB", "--s5"], ["MGB", "--s6"], ["Autoverlad Vereina", "--text-muted"]];
+const GVC = Object.fromEntries(GVGR);
+let GZA = null, GVM = null, gvSel = null, gvView = null;
+const gvOn = Object.fromEntries(GVGR.map(([g]) => [g, g !== "Autoverlad Vereina"]));
+let gvWoche = false;   // true: Ø Mo–So statt eines Tages
+async function loadGZA() {
+  if (GZA) return GZA;
+  GZA = new Map();
+  try { const r = await fetch("data/gueterzuege.json"); if (r.ok) { const j = await r.json();
+    const iz = j.spalten.indexOf("zug"), ia = j.spalten.indexOf("achse");
+    j.zeilen.forEach(z => { if (!GZA.has(z[iz])) GZA.set(z[iz], new Set()); if (z[ia]) GZA.get(z[iz]).add(z[ia]); }); } } catch (e) { /* ohne Liste: Achse aus dem Feld */ }
+  return GZA;
+}
+const gvNr = z => String(z).replace(/mod$/, "");
+const gvIstGZ = t => t.kat === "G" && (/^[4-6]\d{4}[A-Z]?$/.test(gvNr(t.fnr)) || t.felder.some(f => f.startsWith("RhB") || f === "MGB"));
+function gvGruppe(t) {
+  const set = GZA && GZA.get(gvNr(t.fnr)), a = set ? [...set].join(" / ") : "";
+  const f = new Set(t.felder);
+  if (/Gotthard/.test(a) || ["540", "541", "531"].some(x => f.has(x))) return "Gotthard";
+  if (/Lötschberg/.test(a) || ["351", "352", "391"].some(x => f.has(x))) return "Lötschberg";
+  if (/Simplon/.test(a) || f.has("222") || f.has("223")) return "Simplon";
+  if (/Luino|Chiasso/.test(a)) return "Luino / Chiasso";
+  if (/Vereina/.test(a)) return "Autoverlad Vereina";
+  if (/MGB/.test(a) || f.has("MGB")) return "MGB";
+  if (/RhB/.test(a) || t.felder.some(x => x.startsWith("RhB"))) return "RhB";
+  return "ohne Alpenachse";
+}
+// Gewicht eines Zugs für den gewählten Tag: [verkehrt (0..1), davon zeitweise, Tage 0..6, an denen er verkehrt]
+function gvGewicht(t) {
+  const zwAus = state.zw === "aus";
+  const one = m => m === 1 ? [1, 0] : m === 2 && !zwAus ? [1, 1] : [0, 0];
+  if (!gvWoche) { const r = one(pubMatchW(t, state.date, state.wtag)); return [r[0], r[1], r[0] ? [0] : []]; }
+  let n = 0, z = 0; const tage = [];
+  for (let d = 1; d <= 7; d++) { const [a, b] = one(pubMatchW(t, state.date, d)); n += a; z += b; if (a) tage.push(d - 1); }
+  return [n / 7, z / 7, tage];
+}
+const gvKey = (a, b) => { const ua = D.S[a].uic, ub = D.S[b].uic; return ua < ub ? ua + "-" + ub : ub + "-" + ua; };
+function gvModel() {
+  // Züge zählen als Zugnummern je Tag (Teilstücke einer Nummer, z. B. vor/nach dem Rangierbahnhof, einmal)
+  const sec = new Map(), nrTag = Object.fromEntries(GVGR.map(([g]) => [g, [0, 1, 2, 3, 4, 5, 6].map(() => new Set())])), nrAlle = [0, 1, 2, 3, 4, 5, 6].map(() => new Set());
+  for (const t of PUB.T) {
+    if (!gvIstGZ(t)) continue;
+    const g = gvGruppe(t), [w, wz, tage] = gvGewicht(t);
+    if (!w) continue;
+    tage.forEach(d => nrTag[g][d].add(nrKey(gvNr(t.fnr))));
+    if (!gvOn[g]) continue;
+    tage.forEach(d => nrAlle[d].add(nrKey(gvNr(t.fnr))));
+    for (let i = 0; i + 1 < t.st.length; i++) {
+      const a = t.st[i], b = t.st[i + 1];
+      if (a === b || D.S[a].lat == null || D.S[b].lat == null) continue;
+      const k = gvKey(a, b);
+      let s = sec.get(k);
+      if (!s) { const [x, y] = D.S[a].uic < D.S[b].uic ? [a, b] : [b, a]; s = { k, a: x, b: y, tag: [0, 1, 2, 3, 4, 5, 6].map(() => new Map()), z: [] }; sec.set(k, s); }
+      // je Tag Zugnummer → nur zeitweise? (Varianten aus Schritt H tragen gemeinsame Stücke doppelt: einmal zählen)
+      const nr = nrKey(gvNr(t.fnr)), zw = wz > 0 && wz === w;
+      tage.forEach(d => { const m = s.tag[d]; m.set(nr, { g: m.has(nr) ? m.get(nr).g : g, zw: m.has(nr) ? m.get(nr).zw && zw : zw }); });
+      s.z.push({ t, i, d: a === s.a ? 1 : -1, g, zw, nr });
+    }
+  }
+  const nTage = gvWoche ? 7 : 1;
+  for (const s of sec.values()) {
+    s.n = 0; s.nz = 0; s.gr = {};
+    for (const m of s.tag) for (const v of m.values()) { s.n++; if (v.zw) s.nz++; s.gr[v.g] = (s.gr[v.g] || 0) + 1; }
+    s.n /= nTage; s.nz /= nTage; for (const g in s.gr) s.gr[g] /= nTage;
+    s.top = Object.entries(s.gr).sort((x, y) => y[1] - x[1])[0][0];
+    delete s.tag;
+  }
+  const summe = sets => sets.reduce((n, x) => n + x.size, 0) / nTage;
+  const proGr = Object.fromEntries(GVGR.map(([g]) => [g, summe(nrTag[g])])), nZ = summe(nrAlle);
+  // Beschriftung: Durchsatz je Betriebspunkt, Knoten (≥ 3 Nachbarn) bevorzugt, Abzweige und Tunnelstationen zurück
+  const dur = new Map(), nb = new Map();
+  for (const s of sec.values()) for (const [x, y] of [[s.a, s.b], [s.b, s.a]]) {
+    dur.set(x, (dur.get(x) || 0) + s.n); if (!nb.has(x)) nb.set(x, new Set()); nb.get(x).add(y); }
+  for (const [x, d] of dur) dur.set(x, d * (nb.get(x).size >= 3 ? 2.5 : 1) * (/\((abzw|spw|dira|bif|agl|embr|stas)\)|SMF|Ueberhol|binario|sorpasso/i.test(D.S[x].name) ? .25 : 1));
+  GVM = { sec, dur, nZ, proGr };
+  return GVM;
+}
+let gvK = 1;   // Breitenfaktor nach Kartenbreite (schmaler Bildschirm: dünner)
+const gvBreite = n => 1 + 0.8 * gvK * Math.sqrt(n);
+const gvZahl = n => gvWoche ? (Math.round(n * 10) / 10).toLocaleString("de-CH") : String(Math.round(n));
+async function openGV(p, init) {
+  state.gv = true; $("gvKnopf").setAttribute("aria-pressed", "true");
+  const host = $("gv"); host.hidden = false; host.innerHTML = "<p class='meldung'>Lade Publikation und Güterzug-Liste …</p>";
+  try { await Promise.all([loadPub(), loadGZA()]); } catch (e) { host.innerHTML = `<p class="meldung">Publikation nicht verfügbar: ${esc(e.message)}</p>`; return; }
+  if (p) {
+    if (p.get("gvachse")) { const on = new Set(p.get("gvachse").split(",")); GVGR.forEach(([g]) => { gvOn[g] = on.has(g); }); }
+    gvWoche = p.get("gvw") === "1";
+    gvSel = p.get("gvab") || null;
+  }
+  showPubTag(); GVM = null; drawGV();
+  if (!init) host.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function closeGV() { state.gv = false; gvSel = null; $("gvKnopf").setAttribute("aria-pressed", "false"); $("gv").hidden = true; $("gv").innerHTML = ""; showPubTag(); updateURL(); }
+function gvURL(p) {
+  p.set("gv", "1");
+  if (gvSel) p.set("gvab", gvSel);
+  if (GVGR.some(([g]) => gvOn[g] !== (g !== "Autoverlad Vereina"))) p.set("gvachse", GVGR.filter(([g]) => gvOn[g]).map(([g]) => g).join(","));
+  if (gvWoche) p.set("gvw", "1");
+}
+function drawGV() {
+  if (!state.gv || !PUB) return;
+  const host = $("gv"); host.innerHTML = "";
+  const M = gvModel();
+  const hd = h("div", null); hd.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:14px 0 6px";
+  hd.appendChild(h("h2", `Güterverkehr · ${esc(gvWoche ? "Ø Mo–So" : pubSelText(state.date, state.wtag))}${PUB.meta.jahr ? " · Fahrplan " + PUB.meta.jahr : ""}`)).style.margin = "0";
+  const tg = h("span", null, "ctl"); tg.style.marginLeft = "0";
+  [[false, "Tag (wie oben)"], [true, "Ø Mo–So"]].forEach(([v, l]) => { const b = h("button", l); b.setAttribute("aria-pressed", gvWoche === v); b.onclick = () => { gvWoche = v; drawGV(); }; tg.appendChild(b); });
+  hd.appendChild(tg);
+  const zu = h("button", "✕ schliessen", "chip"); zu.onclick = closeGV; hd.appendChild(zu);
+  host.appendChild(hd);
+  // Achsen
+  const bar = h("div", null, "bar");
+  GVGR.forEach(([g, c]) => { const b = h("button", `<span class="sw" style="background:var(${c})"></span>${esc(g)} <span class="muted">${gvZahl(M.proGr[g])}</span>`, "chip");
+    b.setAttribute("aria-pressed", gvOn[g]); b.title = "ein-/ausblenden (Zahl = Zugnummern an diesem Tag)"; b.onclick = () => { gvOn[g] = !gvOn[g]; drawGV(); }; bar.appendChild(b); });
+  host.appendChild(bar);
+  host.appendChild(h("p", `${gvZahl(M.nZ)} Güterzüge (Zugnummern)${gvWoche ? " je Tag" : ""} auf ${M.sec.size.toLocaleString("de-CH")} Abschnitten · Linienbreite = Güterzüge${gvWoche ? " je Tag (Ø)" : " an diesem Tag"}, Farbe = häufigste Achse · Abschnitt antippen → Züge und Bildfahrplan · Mausrad/Knöpfe zoomen, ziehen verschiebt`, "muted"));
+  // Karte
+  const W = Math.max(340, Math.min(1170, host.clientWidth || 900)), H = Math.round(W * 0.66);
+  gvK = Math.max(.45, Math.min(1, W / 1000));
+  const box = h("div", null, "chartbox gvbox"); box.style.maxHeight = "none"; host.appendChild(box);
+  const zb = h("div", null, "gvzoom");
+  [["+", 1.6], ["−", 1 / 1.6], ["⤢", 0]].forEach(([l, f]) => { const b = h("button", l, "chip"); b.title = f ? "zoomen" : "ganze Schweiz"; b.onclick = () => gvZoom(f, W / 2, H / 2); zb.appendChild(b); });
+  box.appendChild(zb);
+  const svg = el("svg", { width: W, height: H, role: "img", "aria-label": "Netz der Güterzüge", class: "gvsvg" }, box);
+  // Grundmassstab: alle Abschnitte mit Güterzügen (unabhängig vom Filter, damit die Karte beim Umschalten stehen bleibt)
+  if (!gvView || gvView.W !== W) {
+    const pts = []; for (const t of PUB.T) if (gvIstGZ(t)) for (const s of t.st) { const S = D.S[s]; if (S.lat != null) pts.push(S); }
+    const la0 = Math.min(...pts.map(p => p.lat)), la1 = Math.max(...pts.map(p => p.lat)), lo0 = Math.min(...pts.map(p => p.lon)), lo1 = Math.max(...pts.map(p => p.lon));
+    const kx = Math.cos((la0 + la1) / 2 * Math.PI / 180);
+    const sc = Math.min((W - 20) / ((lo1 - lo0) * kx), (H - 20) / (la1 - la0));
+    gvView = { W, H, kx, sc, cx: (lo0 + lo1) / 2, cy: (la0 + la1) / 2, z: 1, tx: 0, ty: 0 };
+  }
+  const V = gvView;
+  const P = S => [V.W / 2 + (S.lon - V.cx) * V.kx * V.sc, V.H / 2 - (S.lat - V.cy) * V.sc];
+  const world = el("g", { class: "gvworld" }, svg);
+  const gN = el("g", {}, world);
+  for (const [a, b] of netEdges()) { const A = D.S[a], B = D.S[b]; if (A.lat == null || B.lat == null || hav(A, B) > 15) continue;   // lange Sprünge (Züge ohne Zwischenpunkte) nicht
+    const p = P(A), q = P(B); el("line", { x1: p[0], y1: p[1], x2: q[0], y2: q[1], stroke: "var(--grid-strong)", "stroke-width": .8, "vector-effect": "non-scaling-stroke" }, gN); }
+  const gS = el("g", {}, world), gH = el("g", {}, world);
+  const secs = [...M.sec.values()].sort((x, y) => x.n - y.n);   // dicke oben
+  for (const s of secs) { const p = P(D.S[s.a]), q = P(D.S[s.b]), d = `M${p[0].toFixed(1)},${p[1].toFixed(1)}L${q[0].toFixed(1)},${q[1].toFixed(1)}`;
+    if (s.k === gvSel) el("path", { d, stroke: "var(--text-primary)", "stroke-width": gvBreite(s.n) + 5, "stroke-linecap": "round", "vector-effect": "non-scaling-stroke" }, gS);
+    el("path", { d, stroke: `var(${GVC[s.top]})`, "stroke-width": gvBreite(s.n), "stroke-linecap": "round", "vector-effect": "non-scaling-stroke", opacity: s.nz === s.n ? .45 : .9 }, gS);
+    const hit = el("path", { d, stroke: "transparent", "stroke-width": Math.max(10, gvBreite(s.n) + 4), "vector-effect": "non-scaling-stroke", "data-k": s.k, style: "cursor:pointer" }, gH);
+    el("title", {}, hit).textContent = `${D.S[s.a].name} – ${D.S[s.b].name}: ${gvZahl(s.n)} Güterzüge${s.nz ? ` (davon ${gvZahl(s.nz)} zeitweise *)` : ""} · ${Object.entries(s.gr).sort((x, y) => y[1] - x[1]).map(([g, n]) => g + " " + gvZahl(n)).join(", ")}`; }
+  const gL = el("g", {}, svg);
+  const apply = () => { world.setAttribute("transform", `translate(${V.tx},${V.ty}) scale(${V.z})`); gvLabels(gL, P, M); };
+  gvView.apply = apply; apply();
+  // Breitenlegende
+  const lg = h("div", null, "legend-sym");
+  lg.innerHTML = [5, 25, 100, 250].map(n => `<span><svg width="34" height="16"><line x1="2" x2="32" y1="8" y2="8" stroke="var(--text-secondary)" stroke-width="${gvBreite(n).toFixed(1)}" stroke-linecap="round"/></svg> ${n}</span>`).join("") + `<span>blass = nur zeitweise (*)</span><span>grau = Netz aus allen Fahrten</span>`;
+  host.appendChild(lg);
+  // Ziehen / Zoomen / Antippen
+  let drag = null;
+  svg.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, tx: V.tx, ty: V.ty, moved: false }; svg.setPointerCapture(e.pointerId); });
+  svg.addEventListener("pointermove", e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    if (drag.moved) { V.tx = drag.tx + dx; V.ty = drag.ty + dy; world.setAttribute("transform", `translate(${V.tx},${V.ty}) scale(${V.z})`); } });
+  svg.addEventListener("pointercancel", () => { drag = null; });   // senkrecht wischen scrollt die Seite (touch-action: pan-y)
+  svg.addEventListener("pointerup", e => { const d0 = drag; drag = null; if (!d0) return;
+    if (d0.moved) { gvLabels(gL, P, M); return; }
+    const hitEl = document.elementsFromPoint(e.clientX, e.clientY).find(x => x.dataset && x.dataset.k);
+    if (hitEl) { gvSel = hitEl.dataset.k; drawGV(); $("gvdet").scrollIntoView({ behavior: "smooth", block: "nearest" }); } });
+  svg.addEventListener("wheel", e => { e.preventDefault(); const bb = svg.getBoundingClientRect(); gvZoom(e.deltaY < 0 ? 1.25 : 1 / 1.25, e.clientX - bb.left, e.clientY - bb.top); }, { passive: false });
+  // Abschnitt
+  const det = h("div", null); det.id = "gvdet"; host.appendChild(det);
+  gvDetail(det);
+  host.appendChild(h("p", `Quelle: grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur bzw. den Bahnen), Lizenz bzw. Nutzungsbedingungen ungeklärt; automatisch ausgelesen. Güterzug wie in der Güterzug-Tabelle (G 4xxxx–6xxxx, RhB und MGB jede G-Linie); Achse je Zugnummer aus gueterzuege.json. Abschnitte wie gueterabschnitte.csv (zwei aufeinanderfolgende Betriebspunkte eines Güterzugs, Luftlinie) – die CSV zählt alle Verkehrsperioden zusammen, hier zählt der gewählte Tag (Feiertag = So, Folgetag «+» beachtet). Teilstücke einer Nummer zählen je Abschnitt einmal. Lücken im Netz = Abschnitte ohne grafischen Fahrplan (z. B. DB Basel Bad, CJ 2026).`, "note"));
+  updateURL();
+}
+function gvZoom(f, mx, my) {
+  const V = gvView; if (!V) return;
+  if (!f) { V.z = 1; V.tx = 0; V.ty = 0; }
+  else { const z1 = Math.max(1, Math.min(40, V.z * f)), k = z1 / V.z; V.tx = mx - (mx - V.tx) * k; V.ty = my - (my - V.ty) * k; V.z = z1; }
+  if (V.apply) V.apply();
+}
+// Beschriftung: Betriebspunkte mit grossem Durchsatz, im Ausschnitt, ohne Überlappung (Schrift bleibt gleich gross)
+function gvLabels(g, P, M) {
+  g.innerHTML = ""; const V = gvView, placed = [];
+  const cand = [...M.dur.entries()].sort((x, y) => y[1] - x[1]);
+  const lim = Math.round(30 * Math.sqrt(V.z)), minN = 2;
+  let n = 0;
+  for (const [s, d] of cand) {
+    if (n >= lim || d < minN) break;
+    const [x0, y0] = P(D.S[s]), x = x0 * V.z + V.tx, y = y0 * V.z + V.ty;
+    if (x < 0 || y < 0 || x > V.W || y > V.H) continue;
+    const name = shortName(D.S[s].name), w = name.length * 6.2 + 8;
+    if (placed.some(([px, py, pw]) => x + 5 < px + pw && px < x + 5 + w && Math.abs(py - y) < 13)) continue;
+    placed.push([x + 5, y, w]); n++;
+    el("circle", { cx: x, cy: y, r: 2.6, fill: "var(--surface-1)", stroke: "var(--text-secondary)", "stroke-width": 1.2 }, g);
+    el("text", { x: x + 6, y: y - 4, "font-size": 11, fill: "var(--text-primary)", "paint-order": "stroke", stroke: "var(--surface-1)", "stroke-width": 3, style: "pointer-events:none" }, g).textContent = name;
+  }
+}
+function gvDetail(det) {
+  const s = gvSel && GVM && GVM.sec.get(gvSel);
+  if (!s) { det.innerHTML = gvSel ? `<p class="note">Abschnitt ${esc(gvSel)}: an diesem Tag mit diesem Filter keine Güterzüge.</p>` : ""; return; }
+  const A = D.S[s.a], B = D.S[s.b], g = gleiseTopo(s.a, s.b);
+  const hd = h("div", null); hd.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:16px 0 6px";
+  hd.appendChild(h("h3", `${esc(A.name)} – ${esc(B.name)} · ${gvZahl(s.n)} Güterzüge${gvWoche ? " je Tag (Ø)" : ""}${s.nz ? ` (${gvZahl(s.nz)} zeitweise *)` : ""} · ${hav(A, B).toFixed(1)} km Luftlinie${g ? ` · ${g[0] === g[1] ? g[0] : g[0] + "–" + g[1]} Gleis${g[1] > 1 ? "e" : ""} (topo-daten)` : ""}`)).style.margin = "0";
+  const bf = h("button", "Bildfahrplan um diesen Abschnitt ▸", "go"); bf.onclick = () => gvBildfahrplan(s); hd.appendChild(bf);
+  const x = h("button", "✕", "chip"); x.onclick = () => { gvSel = null; drawGV(); }; hd.appendChild(x);
+  det.appendChild(hd);
+  const zt = z => z.t.dep[z.i] ?? z.t.arr[z.i];
+  // Varianten derselben Nummer, die den Abschnitt zur selben Zeit befahren (gemeinsames Stück): eine Zeile, Verkehrstage vereinigt
+  const grp = new Map();
+  for (const z of s.z) { const k = z.nr + "|" + z.d + "|" + Math.round(zt(z));
+    if (!grp.has(k)) grp.set(k, { ...z, vps: [] }); const r = grp.get(k); r.zw = r.zw && z.zw; r.vps.push(...z.t.VP); }
+  const rows = [...grp.values()].sort((p, q) => zt(p) - zt(q));
+  let html = `<div class="tblwrap"><table class="list" style="margin:4px 8px"><tr><th>Zeit</th><th>Zug</th><th>Richtung</th><th>Achse</th><th>Lauf (Publikation)</th><th>Verkehrstage</th><th></th></tr>`;
+  for (const z of rows.slice(0, 400)) { const t = z.t, nm = j => D.S[t.st[j]].name;
+    html += `<tr class="${z.zw ? "zw" : ""}"><td>${fmt(zt(z))}</td><td>${esc(nrKey(t.fnr))}${z.zw ? "*" : ""}</td><td>${z.d > 0 ? "→ " + esc(shortName(B.name)) : "→ " + esc(shortName(A.name))}</td><td><span class="sw" style="background:var(${GVC[z.g]})"></span> ${esc(z.g)}</td><td>${esc(nm(0))} ${fmt(t.dep[0])} → ${esc(nm(t.st.length - 1))} ${fmt(t.arr[t.arr.length - 1])}</td><td>${esc([...new Set(z.vps.map(vpText1))].join(" bzw. "))}</td><td><button class="chip nowrap" data-zug="${esc(t.fnr)}">Zuglauf ↗</button></td></tr>`; }
+  html += "</table></div>";
+  const tb = h("div", html); det.appendChild(tb);
+  tb.querySelectorAll("button[data-zug]").forEach(b => b.onclick = () => showZug(b.dataset.zug, "pub"));
+  if (rows.length > 400) det.appendChild(h("p", `… ${rows.length - 400} weitere`, "note"));
+  det.appendChild(h("p", `Alle Güterzüge, die laut Verkehrsperiode ${gvWoche ? "an mindestens einem Tag" : "an diesem Tag"} über den Abschnitt fahren; Varianten derselben Nummer zur selben Zeit in einer Zeile. «Lauf» = Teilstück der Publikation (der ganze Zug unter «Zuglauf»). Der Bildfahrplan verlängert den Abschnitt nach beiden Seiten, solange mindestens die Hälfte dieser Züge gleich weiterfährt (bis etwa 30 km je Seite).`, "note"));
+}
+// Strecke für den Bildfahrplan: Abschnitt nach beiden Seiten auf dem Laufweg der Güterzüge verlängern,
+// solange mindestens die Hälfte der Züge des Abschnitts denselben nächsten Punkt hat (bis ~30 km je Seite)
+function gvPfad(s) {
+  const F = s.z.map(z => z.d > 0 ? { st: z.t.st, j: z.i } : { st: z.t.st.slice().reverse(), j: z.t.st.length - 2 - z.i });
+  const ids = [s.a, s.b], used = new Set(ids), N = F.length, need = Math.max(1, Math.ceil(N / 2));
+  const ext = fwd => {
+    let cur = F.map(f => ({ st: f.st, p: fwd ? f.j + 1 : f.j })), km = 0;
+    while (ids.length < 40 && km < 30) {
+      const cnt = new Map();
+      for (const c of cur) { const q = c.p + (fwd ? 1 : -1); if (q < 0 || q >= c.st.length) continue; const x = c.st[q]; cnt.set(x, (cnt.get(x) || 0) + 1); }
+      const best = [...cnt.entries()].sort((a, b) => b[1] - a[1])[0];
+      if (!best || best[1] < need || used.has(best[0]) || D.S[best[0]].lat == null) break;
+      const last = fwd ? ids[ids.length - 1] : ids[0];
+      km += hav(D.S[last], D.S[best[0]]);
+      used.add(best[0]); if (fwd) ids.push(best[0]); else ids.unshift(best[0]);
+      cur = cur.filter(c => c.st[c.p + (fwd ? 1 : -1)] === best[0]).map(c => ({ st: c.st, p: c.p + (fwd ? 1 : -1) }));
+    }
+  };
+  ext(true); ext(false);
+  return ids;
+}
+async function gvBildfahrplan(s) {
+  const ids = gvPfad(s);
+  Object.assign(state, { fix: ids, a: ids[0], b: ids[ids.length - 1], via: null, single: {} });
+  $("inA").value = D.S[state.a].name; $("inB").value = D.S[state.b].name; $("inV").value = "";
+  if (state.quelle === "tag") await setQuelle("pub"); else recompute(true);
+  $("haupt").scrollIntoView({ behavior: "smooth" });
+}
+
 // ---------------- Ablauf ----------------
 function renderViews(scroll) { assignSeries(); legend(); drawBF(scroll); drawKB(); drawKR(); drawAN(); }
 function recompute(scroll) {
@@ -1120,6 +1384,7 @@ function recompute(scroll) {
   if (state.quelle !== "tag" && nZw) msg += ` · ${nZw} Züge nur zeitweise (*)${state.zw === "abg" ? ", blass gezeichnet" : ""}`;
   drawVGL();
   if (C.cor.joined) msg += ` · zusammengesetzt über ${C.cor.joined.map(s => D.S[s].name).join(", ")}`;
+  if (C.cor.fest) msg += " · feste Strecke aus der Ansicht Güterverkehr (Laufweg der Güterzüge)";
   $("meldung").innerHTML = esc(msg);
   if (C.cor.variants.length) { const m = $("meldung"); m.appendChild(h("span", " · andere Wege: ", "muted"));
     C.cor.variants.forEach(([name, n]) => { const b = h("button", `über ${esc(name)} (${n})`, "chip"); b.onclick = () => { $("inV").value = name; go(); }; m.appendChild(b); }); }
@@ -1130,10 +1395,12 @@ function recompute(scroll) {
 function updateURL() {
   const p = new URLSearchParams();
   if (state.a != null) { p.set("von", D.S[state.a].name); p.set("nach", D.S[state.b].name); }
+  if (state.fix) p.set("pfad", fixUic().join(","));
   if (state.via != null) p.set("ueber", D.S[state.via].name); p.set("datum", state.date);
   if (state.zug) { p.set("zug", nrKey(state.zug)); if (state.zugQuelle === "tag") p.set("zugquelle", "tag"); }
   if (state.quelle !== "tag") p.set("quelle", state.quelle);
-  if (state.wtag != null && (state.quelle === "pub" || (state.zug && state.zugQuelle !== "tag"))) p.set("wtag", state.wtag);
+  if (state.wtag != null && (state.quelle === "pub" || state.gv || (state.zug && state.zugQuelle !== "tag"))) p.set("wtag", state.wtag);
+  if (state.gv) gvURL(p);
   if (state.zw !== "abg") p.set("zw", state.zw);
   if (state.quelle !== "tag" && PUB && PUB.meta.jahr && PUBJ && PUB.meta.jahr !== PUBJ.standard) p.set("pubjahr", PUB.meta.jahr);
   const ov = Object.entries(state.single).map(([k, v]) => k + ":" + (v ? 1 : 2)).join(","); if (ov) p.set("gleise", ov);
@@ -1143,8 +1410,8 @@ function go() {
   const a = findStation($("inA").value), b = findStation($("inB").value), v = $("inV").value.trim() ? findStation($("inV").value) : null;
   if (a == null || b == null) { $("meldung").textContent = "Bahnhof nicht gefunden: " + (a == null ? $("inA").value : $("inB").value); return; }
   if ($("inV").value.trim() && v == null) { $("meldung").textContent = "Bahnhof nicht gefunden: " + $("inV").value; return; }
-  if (a !== state.a || b !== state.b || v !== state.via) state.single = {};
-  Object.assign(state, { a, b, via: v });
+  if (a !== state.a || b !== state.b || v !== state.via || state.fix) state.single = {};
+  Object.assign(state, { a, b, via: v, fix: null });
   $("inA").value = D.S[a].name; $("inB").value = D.S[b].name; if (v != null) $("inV").value = D.S[v].name;
   recompute(true);
 }
@@ -1163,18 +1430,20 @@ async function wechsleJahr(jahr) {
   if (D.jahr === jahr) { if (state.a != null) recompute(false); return; }
   jahrWechsel = (async () => {
     const u = k => k == null ? null : D.S[k].uic;
-    const keep = { a: u(state.a), b: u(state.b), via: u(state.via) };
+    const keep = { a: u(state.a), b: u(state.b), via: u(state.via), fix: fixUic() };
     const single = Object.entries(state.single).map(([k, v]) => { const [x, y] = k.split("-").map(Number); return [u(x), u(y), v]; });
     $("meldung").textContent = `Lade Fahrplan ${jahr} …`;
     await loadData(jahr);
-    PUB = null; pubLoading = null; nS0 = null; NET = null;
+    PUB = null; pubLoading = null; nS0 = null; NET = null; GVM = null;
     buildNames(); setKopf();
-    if (state.quelle !== "tag") { try { await loadPub(); } catch (e) { state.quelle = "tag"; } showPubJahr(); }
+    if (state.quelle !== "tag" || keep.fix || state.gv) { try { await loadPub(); } catch (e) { state.quelle = "tag"; } showPubJahr(); }
     const f = uic => uic == null ? null : (D.uicIdx.has(uic) ? D.uicIdx.get(uic) : null);
     state.single = {};
     single.forEach(([x, y, v]) => { const a = f(x), b = f(y); if (a != null && b != null) state.single[a + "-" + b] = v; });
     $("meldung").textContent = "";
-    if (keep.a != null) {
+    if (state.gv) drawGV();
+    if (keep.fix) { state.fix = null; fixAus(keep.fix); if (state.fix) recompute(false); else $("meldung").textContent = `Strecke im Fahrplan ${jahr} nicht vorhanden.`; }
+    else if (keep.a != null) {
       const a = f(keep.a), b = f(keep.b), v = f(keep.via);
       if (a == null || b == null) { state.a = state.b = state.via = null; $("meldung").textContent = `Strecke im Fahrplan ${jahr} nicht vorhanden.`; return; }
       Object.assign(state, { a, b, via: v }); recompute(false);
@@ -1201,7 +1470,9 @@ function setKopf() {
   setKopf();
   const m = bereich();
   $("wahl").addEventListener("submit", e => { e.preventDefault(); go(); });
-  $("tausch").onclick = () => { const x = $("inA").value; $("inA").value = $("inB").value; $("inB").value = x; if (state.a != null) go(); };
+  $("tausch").onclick = () => { const x = $("inA").value; $("inA").value = $("inB").value; $("inB").value = x;
+    if (state.fix) { state.fix.reverse(); [state.a, state.b] = [state.b, state.a]; state.single = {}; recompute(false); return; }
+    if (state.a != null) go(); };
   $("inD").onchange = () => setDate($("inD").value);
   $("dPrev").onclick = () => setDate(addDays(state.date, -1));
   $("dNext").onclick = () => setDate(addDays(state.date, 1));
@@ -1225,5 +1496,14 @@ function setKopf() {
   showPubTag();
   if (["pub", "vgl"].includes(p.get("quelle"))) { state.quelle = p.get("quelle"); document.querySelectorAll("#quelle button").forEach(b => b.setAttribute("aria-pressed", b.dataset.q === state.quelle)); try { await loadPub(); } catch (e) { state.quelle = "tag"; } showPubJahr(); }
   if (p.get("zug")) { $("inZ").value = p.get("zug"); showZug(p.get("zug"), p.get("zugquelle") || "pub"); }
-  if (p.get("von") && p.get("nach")) { $("inA").value = p.get("von"); $("inB").value = p.get("nach"); $("inV").value = p.get("ueber") || ""; const keep = { ...state.single }; go(); if (Object.keys(keep).length) { state.single = keep; recompute(false); } }
+  $("gvKnopf").onclick = () => state.gv ? closeGV() : openGV();
+  if (p.get("gv")) await openGV(p, true);
+  if (p.get("pfad")) {   // feste Strecke (aus der Ansicht Güterverkehr): Bahnhöfe der Publikation brauchen die geladene Publikation
+    try { await loadPub(); } catch (e) { /* ohne Publikation nur HRDF-Bahnhöfe */ }
+    fixAus(p.get("pfad").split(",").map(Number));
+    if (state.fix) { $("inA").value = D.S[state.a].name; $("inB").value = D.S[state.b].name; $("inV").value = "";
+      if (p.get("gleise")) p.get("gleise").split(",").forEach(x => { const [k, v] = x.split(":"); state.single[k] = v === "1"; });
+      recompute(true); }
+    else $("meldung").textContent = "Feste Strecke aus dem Link nicht gefunden.";
+  } else if (p.get("von") && p.get("nach")) { $("inA").value = p.get("von"); $("inB").value = p.get("nach"); $("inV").value = p.get("ueber") || ""; const keep = { ...state.single }; go(); if (Object.keys(keep).length) { state.single = keep; recompute(false); } }
 })();
