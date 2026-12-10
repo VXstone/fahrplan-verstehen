@@ -90,13 +90,49 @@ def basis_vp(pc):
     return {v.lstrip("+-") for v in pc["vps"] if v}
 
 
+def unwrap(pts):
+    pts = sorted(pts, key=lambda x: x[1])
+    gaps = [((pts[(i + 1) % len(pts)][1] - pts[i][1]) % 1440, i) for i in range(len(pts))]
+    _, i = max(gaps)
+    pts = pts[i + 1:] + pts[:i + 1]
+    out, add, last = [], 0, None
+    for s, an, ab in pts:
+        if last is not None and an + add < last - 1:
+            add += 1440
+        an2, ab2 = an + add, ab + add
+        if ab2 < an2:
+            ab2 += 1440
+        out.append((s, an2, ab2))
+        last = an2
+    return out
+
+
+def ende_kuerzen(h, stat):
+    """Halt über 90′ am Anfang oder Ende eines Stücks: der Leser folgt dem senkrechten Strich am Bahnhof und hängt
+    dabei oft einen fremden an (61095 Lausanne-Triage F an 10:05 ab 23:04, 42014 Basel RB Gr G an 00:46 ab 04:55).
+    Am Stückende zählt nur eine Zeit – die, die zum Nachbarpunkt passt. Danach neu nach der Zeit ordnen.
+    Nur Güter- und Lok/Leerzüge: Reisezüge prüft plausibel() gegen die HRDF."""
+    if len(h) < 2:
+        return h
+    h = [list(x) for x in h]
+    for i, nb in ((0, 1), (len(h) - 1, len(h) - 2)):
+        s, an, ab = h[i]
+        if ab - an > 90:
+            t = h[nb][1] if nb > i else h[nb][2]
+            h[i][1] = h[i][2] = an if cd(an, t) <= cd(ab, t) else ab
+            stat["ende_gekuerzt"] += 1
+    return [(s, a % 1440, b % 1440) for s, a, b in unwrap([(s, a % 1440, b % 1440) for s, a, b in h])]
+
+
 # Stücke je Fahrplanfeld sammeln, nur anschliessende Stücke gleicher Nummer verbinden
 P = defaultdict(list)
+mstat = defaultdict(int)
 for f in pub["felder"]:
     for kat, blk in f.get("kat", {}).items():
         for z in blk["zuege"]:
             P[(kat, z["zug"])].append(dict(feld=f["feld"], vps=z.get("vps") or {z["vp"]: 1},
-                                           pts=[(s, an % 1440, ab % 1440) for s, an, ab in z["halte"]]))
+                                           pts=ende_kuerzen(z["halte"], mstat) if kat != "R" else
+                                           [(s, an % 1440, ab % 1440) for s, an, ab in z["halte"]]))
 # Schritt H: dieselbe Nummer mehrmals im selben Feld mit anderer VP = Varianten (der Leser trennt sie nur bei anderer
 # Lage, z. B. 6147 VP 669/759, 5′ versetzt). Mehrfach mit gleicher VP (RhB, Seiten) bleibt wie bisher.
 for pieces in P.values():
@@ -272,23 +308,6 @@ def basis_vp_g(g):
     return set().union(*(basis_vp(pc) for pc in g))
 
 
-def unwrap(pts):
-    pts = sorted(pts, key=lambda x: x[1])
-    gaps = [((pts[(i + 1) % len(pts)][1] - pts[i][1]) % 1440, i) for i in range(len(pts))]
-    _, i = max(gaps)
-    pts = pts[i + 1:] + pts[:i + 1]
-    out, add, last = [], 0, None
-    for s, an, ab in pts:
-        if last is not None and an + add < last - 1:
-            add += 1440
-        an2, ab2 = an + add, ab + add
-        if ab2 < an2:
-            ab2 += 1440
-        out.append((s, an2, ab2))
-        last = an2
-    return out
-
-
 def merge(g, stat):
     """Punkte der Stücke einer Gruppe zu einem Lauf vereinigen. Wo sich Fahrplanfelder überlappen,
     steht derselbe Betriebspunkt in mehreren Stücken (Schritt F):
@@ -374,8 +393,49 @@ def waehle(xs, k, tiefe, stat):
     return best[k]
 
 
+def km(p, q):
+    kx = 111.3 * math.cos(math.radians((p[0] + q[0]) / 2))
+    return math.hypot((p[1] - q[1]) * kx, (p[0] - q[0]) * 111.3)
+
+
+VMAX = {"G": 150, "L": 150}   # km/h Luftlinie zwischen zwei Punkten; darüber ist es kein Zug, sondern zwei
+
+
+def zeit_ort(pts, kat, stat):
+    """Unmögliche Sprünge entfernen: die Verkettung verschränkt manchmal zwei gleichzeitige Linien derselben Nummer
+    (50332, 61091: Punkte springen in 0–2′ 30–50 km hin und her). Behalten wird die längste Folge von Punkten, in der
+    jeder Schritt mit höchstens VMAX zu schaffen ist; Punkte ohne Koordinaten bleiben. Bliebe weniger als die Hälfte,
+    bleibt der Lauf, wie er ist (Vereina: Zeiten im RhB-Blatt zu knapp, Pischahorn–Vereina Süd 4,4 km in 1′)."""
+    def ok(i, j):
+        si, sj = pts[i][0], pts[j][0]
+        if si not in POS or sj not in POS:
+            return True
+        d = km(POS[si], POS[sj])
+        if d <= 2:
+            return True
+        dt = pts[j][1] - pts[i][2]
+        return dt > 0 and d / (dt / 60) <= VMAX[kat]
+    n = len(pts)
+    if all(ok(i, i + 1) for i in range(n - 1)):
+        return pts
+    best, prev = [1] * n, [-1] * n
+    for j in range(n):
+        for i in range(j):
+            if best[i] + 1 > best[j] and ok(i, j):
+                best[j], prev[j] = best[i] + 1, i
+    j = max(range(n), key=lambda k: best[k])
+    keep = []
+    while j >= 0:
+        keep.append(j)
+        j = prev[j]
+    if len(keep) < max(2, n / 2):   # bliebe weniger als die Hälfte: eher falsche Zeiten im Blatt (Vereina) als zwei Züge
+        stat["unplausibel_belassen"] += 1
+        return pts
+    stat["punkte_unplausibel"] += n - len(keep)
+    return [pts[k] for k in reversed(keep)]
+
+
 tr = []
-mstat = defaultdict(int)
 for (kat, zug), pieces in P.items():
     good = [pc for pc in pieces if plausibel(kat, zug, pc["pts"])]
     verworfen[kat] += len(pieces) - len(good)
@@ -387,7 +447,9 @@ for (kat, zug), pieces in P.items():
         pts = merge(g, mstat)
         if len(pts) < 2:
             continue
-        pts = unwrap(pts)
+        pts = unwrap(pts) if kat == "R" else zeit_ort(unwrap(pts), kat, mstat)   # Reisezüge: HRDF-Prüfung oben
+        if len(pts) < 2:
+            continue
         vps = defaultdict(int)
         for pc in g:
             for v, n in pc["vps"].items():
@@ -404,6 +466,72 @@ for (kat, zug), pieces in P.items():
             flat += [k, round(an, 1), round(ab, 1), 1 if (kat != "R" and ab - an < 0.5) else 0]
         if len(flat) >= 8:
             tr.append([zug, kat, sorted({pc["feld"] for pc in g}), vp, flat])
+
+# Lücken füllen: fehlt einem Güterzug in einem Feld die Linie (ohne Nummer gelesen, z. B. am Bözberg), springt er
+# vom letzten Punkt davor zum ersten danach (Pratteln → Brugg AG, 38 km Luftlinie). Fahren mehr Güterzüge mit
+# Zwischenpunkten von u nach v als ohne, gilt ihr häufigster Weg; die eingefügten Punkte sind Durchfahrten mit
+# Merkmal 2 («ergänzt»), Zeiten nach Luftlinie verteilt. Wo alle springen (Basistunnel, Eppenberg), bleibt es.
+POSI = [(s[2], s[3]) if s[2] is not None else None for s in fp["st"]] + [(x[2], x[3]) for x in st_add]
+LUECKE = 6.0   # km
+
+
+def kante(u, v):
+    return POSI[u] is not None and POSI[v] is not None and km(POSI[u], POSI[v]) > LUECKE
+
+
+laeufe_g = [[t[4][k] for k in range(0, len(t[4]), 4)] for t in tr if t[1] in "GL"]
+bei = defaultdict(list)
+for r, st in enumerate(laeufe_g):
+    for i, x in enumerate(st):
+        bei[x].append((r, i))
+weg_cache = {}
+
+
+def weg(u, v):
+    if (u, v) in weg_cache:
+        return weg_cache[(u, v)]
+    springen, ueber = 0, defaultdict(int)
+    for r, i in bei[u]:
+        st = laeufe_g[r]
+        for j in range(i + 1, min(len(st), i + 80)):
+            if kante(st[j - 1], st[j]):
+                if j == i + 1 and st[j] == v:
+                    springen += 1
+                break
+            if st[j] == v:
+                ueber[tuple(st[i + 1:j])] += 1
+                break
+    w = None
+    if ueber and sum(ueber.values()) >= springen:
+        w = max(ueber.items(), key=lambda x: x[1])[0]
+    weg_cache[(u, v)] = w
+    return w
+
+
+for t in tr:
+    if t[1] not in "GL":
+        continue
+    f, neu = t[4], []
+    for k in range(0, len(f), 4):
+        if k and kante(f[k - 4], f[k]):
+            w = weg(f[k - 4], f[k])
+            if w:
+                kette = [f[k - 4], *w, f[k]]
+                ds = [km(POSI[a], POSI[b]) if POSI[a] and POSI[b] else 0 for a, b in zip(kette, kette[1:])]
+                L, t0, t1 = sum(ds), f[k - 4 + 2], f[k + 1]
+                if L and (t1 - t0 <= 0 or L / ((t1 - t0) / 60) <= 120):
+                    c = 0
+                    for x, d in zip(w, ds):
+                        c += d
+                        tt = round(t0 + (t1 - t0) * c / L, 1)
+                        neu += [x, tt, tt, 2]
+                    mstat["luecken_gefuellt"] += 1
+                else:
+                    mstat["luecken_offen"] += 1
+            else:
+                mstat["luecken_offen"] += 1
+        neu += f[k:k + 4]
+    t[4] = neu
 
 meta = dict(quelle=pub.get("quelle", "grafische Fahrpläne SBB"), jahr=a.jahr, pruefung="nur Laufweg" if a.nur_ort else "Laufweg und Zeiten", felder=len(pub["felder"]),
             zuege={k: sum(1 for t in tr if t[1] == k) for k in "RGL"},

@@ -175,10 +175,11 @@ async function loadPub() {
       raw.st_add.forEach((rec, j) => map.set(raw.st_n + j, add(rec)));
     } else raw.st_add.forEach(([uic, name, lat, lon, abbr]) => D.S.push({ uic, name, lat, lon, abbr }));
     const T = raw.tr.map(([zug, kat, felder, vp, flat], k) => {
-      const st = [], arr = [], dep = [], pass = [];
-      for (let j = 0; j < flat.length; j += 4) { st.push(map ? map.get(flat[j]) : flat[j]); arr.push(flat[j + 1]); dep.push(flat[j + 2]); pass.push(!!flat[j + 3]); }
+      const st = [], arr = [], dep = [], pass = [], erg = [];
+      // Merkmal 2 = Durchfahrt ergänzt (build_pub: Lücke über den Weg der anderen Güterzüge gefüllt)
+      for (let j = 0; j < flat.length; j += 4) { st.push(map ? map.get(flat[j]) : flat[j]); arr.push(flat[j + 1]); dep.push(flat[j + 2]); pass.push(!!flat[j + 3]); erg.push(flat[j + 3] === 2); }
       arr[0] = null; dep[dep.length - 1] = null;
-      return { i: 1e6 + k, fnr: zug, admin: "PUB", cat: kat, line: PKAT[kat], bf: null, pub: true, kat, felder, vp, VP: String(vp).split("|").map(vpDecode), st, arr, dep, pass };
+      return { i: 1e6 + k, fnr: zug, admin: "PUB", cat: kat, line: PKAT[kat], bf: null, pub: true, kat, felder, vp, VP: String(vp).split("|").map(vpDecode), st, arr, dep, pass, erg };
     });
     const byStation = new Map(), byFnr = new Map();
     T.forEach(t => new Set(t.st).forEach(s => { if (!byStation.has(s)) byStation.set(s, []); byStation.get(s).push(t.i - 1e6); }));
@@ -1104,7 +1105,7 @@ async function showZug(nr, quelle, idx) {
   // Tabelle
   let html = "<div class='tblwrap'><table class='list' style='margin:8px 8px'><tr><th>Betriebspunkt</th><th>an</th><th>ab</th><th></th></tr>";
   t.st.forEach((s, i) => { const S = D.S[s];
-    html += `<tr><td>${esc(S.name)}${S.abbr ? ` <span class="muted">${esc(S.abbr)}</span>` : ""}</td><td>${i ? fmt(t.arr[i]) : ""}</td><td>${i < t.st.length - 1 ? fmt(t.dep[i]) : ""}</td><td class="muted">${t.pass[i] && i && i < t.st.length - 1 ? "Durchfahrt" : ""}</td></tr>`; });
+    html += `<tr><td>${esc(S.name)}${S.abbr ? ` <span class="muted">${esc(S.abbr)}</span>` : ""}</td><td>${i ? fmt(t.arr[i]) : ""}</td><td>${i < t.st.length - 1 ? fmt(t.dep[i]) : ""}</td><td class="muted">${t.pass[i] && i && i < t.st.length - 1 ? (t.erg && t.erg[i] ? `<span title="im grafischen Fahrplan fehlt die Linie dieses Zugs hier; Weg und Zeit nach den anderen Güterzügen ergänzt">Durchfahrt (ergänzt)</span>` : "Durchfahrt") : ""}</td></tr>`; });
   host.appendChild(h("div", html + "</table></div>"));
   // Absprung in den Bildfahrplan: erster und letzter Bahnhof, die die Suche kennt
   const known = t.st.filter(s => D.byStation.has(s));
@@ -1289,7 +1290,7 @@ function drawGV() {
   // Abschnitt
   const det = h("div", null); det.id = "gvdet"; host.appendChild(det);
   gvDetail(det);
-  host.appendChild(h("p", `Quelle: grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur bzw. den Bahnen), Lizenz bzw. Nutzungsbedingungen ungeklärt; automatisch ausgelesen. Güterzug wie in der Güterzug-Tabelle (G 4xxxx–6xxxx, RhB und MGB jede G-Linie); Achse je Zugnummer aus gueterzuege.json. Abschnitte wie gueterabschnitte.csv (zwei aufeinanderfolgende Betriebspunkte eines Güterzugs, Luftlinie) – die CSV zählt alle Verkehrsperioden zusammen, hier zählt der gewählte Tag (Feiertag = So, Folgetag «+» beachtet). Teilstücke einer Nummer zählen je Abschnitt einmal. Lücken im Netz = Abschnitte ohne grafischen Fahrplan (z. B. DB Basel Bad, CJ 2026).`, "note"));
+  host.appendChild(h("p", `Quelle: grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur bzw. den Bahnen), Lizenz bzw. Nutzungsbedingungen ungeklärt; automatisch ausgelesen. Güterzug wie in der Güterzug-Tabelle (G 4xxxx–6xxxx, RhB und MGB jede G-Linie); Achse je Zugnummer aus gueterzuege.json. Abschnitte wie gueterabschnitte.csv (zwei aufeinanderfolgende Betriebspunkte eines Güterzugs, Luftlinie) – die CSV zählt alle Verkehrsperioden zusammen, hier zählt der gewählte Tag (Feiertag = So, Folgetag «+» beachtet). Teilstücke einer Nummer zählen je Abschnitt einmal. Fehlt einem Zug in einem Feld die Linie, ist der Weg der anderen Güterzüge ergänzt (im Zuglauf «Durchfahrt (ergänzt)»); wo alle springen, ist es echt (Basistunnel, Neubaustrecke). Lücken im Netz = Abschnitte ohne grafischen Fahrplan (z. B. DB Basel Bad, CJ 2026).`, "note"));
   updateURL();
 }
 function gvZoom(f, mx, my) {
