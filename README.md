@@ -18,6 +18,16 @@ dann zeigt die Seite für diesen Tag:
   mit dem die Güterzug-Tabelle verlinkt (erster Verkehrstag des Zugs). «Vergleich» legt den Tagesfahrplan (HRDF) über die Publikation: wie publiziert, abweichend (> 3′),
   publiziert aber heute nicht, heute zusätzlich – mit Liste.
 
+- **Güterverkehr-Netz** (Knopf neben «Zuglauf zeigen»): alle Güterzüge der Publikation auf der Karte. Linienbreite =
+  Güterzüge (Zugnummern) an dem bei «Publikation für» gewählten Tag oder Ø Mo–So, Farbe = häufigste Achse (Gotthard,
+  Lötschberg, Simplon, Luino/Chiasso, ohne Alpenachse, RhB, MGB, Autoverlad Vereina – ein-/ausblendbar), zeitweise (*)
+  blass oder ausgeblendet wie oben. Abschnitt antippen → Liste der Züge (Zuglauf) und **Bildfahrplan um den Abschnitt**:
+  die Strecke wird nach beiden Seiten auf dem Laufweg der Güterzüge verlängert (solange ≥ die Hälfte gleich weiterfährt,
+  bis ~30 km je Seite) und als feste Strecke gezeigt, auch über reine Güterstrecken ohne Reisezüge.
+  URL: `gv=1`, `gvab=<uicA>-<uicB>`, `gvachse=…` (nur wenn nicht Standard), `gvw=1` (Ø Woche); feste Strecke `pfad=<uic>,<uic>,…`.
+  Abschnitte wie `gueterabschnitte.csv` (Gegenprobe: alle Verkehrsperioden zusammen ergeben genau die Zahlen der CSV);
+  die CSV hat keinen Wochentag, deshalb rechnet die Seite aus `publikation.json.gz` und nimmt die Achse aus `gueterzuege.json`.
+
 Seite: GitHub Pages dieses Repos. Alles läuft im Browser, ohne Server.
 
 Übergabe für die Weiterarbeit (Arbeitsweise, Datenkette, Fallstricke, offene Schritte):

@@ -40,8 +40,10 @@
 <form id="zugform" class="datum" autocomplete="off" style="margin-top:4px">
   <label class="muted" for="inZ">Zug</label><input id="inZ" placeholder="Zugnummer, z.B. 60102" style="width:170px">
   <button type="submit" class="chip">Zuglauf zeigen</button>
+  <button type="button" class="chip" id="gvKnopf" aria-pressed="false" title="Netz der Güterzüge auf der Karte: Breite = Güterzüge je Tag, Filter Wochentag, Achse, zeitweise">Güterverkehr-Netz</button>
 </form>
 <div id="meldung" class="meldung"></div>
+<div id="gv" hidden></div>
 <div id="zug" hidden></div>
 
 <div id="haupt" hidden>

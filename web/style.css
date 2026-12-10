@@ -97,3 +97,14 @@ table.list th{color:var(--text-secondary);font-weight:600}
 .trn.zw{opacity:.4}
 .trn.zw.hl{opacity:1}
 table.kb .zw{opacity:.5}
+/* Ansicht Güterverkehr */
+#gvKnopf[aria-pressed="false"]{opacity:1}
+#gvKnopf[aria-pressed="true"]{background:var(--surface-2);font-weight:600}
+.gvbox{position:relative}
+.gvsvg{touch-action:pan-y}
+.gvsvg{display:block;cursor:grab;user-select:none}
+.gvsvg:active{cursor:grabbing}
+.gvzoom{position:absolute;top:8px;right:8px;display:flex;flex-direction:column;gap:4px;z-index:2}
+.gvzoom .chip{justify-content:center;width:30px;padding:3px 0;font-size:14px}
+table.list tr.zw{opacity:.55}
+.chip.nowrap{white-space:nowrap}
