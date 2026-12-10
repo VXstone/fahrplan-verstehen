@@ -122,7 +122,22 @@ async function loadPubJahre() {
   PUBJ.jahre.forEach(j => { const o = document.createElement("option"); o.value = j; o.textContent = "Fahrplan " + j; sel.appendChild(o); });
   return PUBJ;
 }
+function showPubTag() {
+  const zugPub = state.zug && state.zugQuelle !== "tag";
+  $("pubtag").hidden = !(state.quelle !== "tag" || zugPub);
+  $("wtagWahl").hidden = state.quelle === "vgl" && !zugPub;
+  document.querySelectorAll("#wtagWahl button").forEach(b => b.setAttribute("aria-pressed", (b.dataset.w || null) === (state.wtag == null ? null : String(state.wtag))));
+  document.querySelectorAll("#zwWahl button").forEach(b => b.setAttribute("aria-pressed", b.dataset.zw === state.zw));
+  // mit gewähltem Wochentag zählt das Datum nur für das Fahrplanjahr (und den Tagesfahrplan)
+  $("datumbar").classList.toggle("nebensache", state.quelle === "pub" && state.wtag != null);
+}
+function pubTagNeu() {
+  showPubTag();
+  if (state.zug) showZug(state.zug, state.zugQuelle || "pub");
+  if (state.a != null) recompute(false); else updateURL();
+}
 function showPubJahr() {
+  showPubTag();
   const sel = $("pubJahr");
   sel.hidden = state.quelle === "tag" || !PUBJ || PUBJ.jahre.length < 2;
   if (PUB && PUB.meta.jahr) sel.value = PUB.meta.jahr;
@@ -212,8 +227,33 @@ function syfaDay(date) {
   if (fei.has(date)) return 7;
   const w = d.getUTCDay(); return w === 0 ? 7 : w;
 }
+// Tag der Publikation: state.wtag = 1 (Mo) … 7 (So), "wt" (Werktag typisch = Di, Mi und Do) oder null (Wochentag des
+// Datums, eidg. Feiertag = So). Im «Vergleich» gilt immer das Datum (abgeglichen wird mit dem Tagesfahrplan).
+const pubSel = () => state.quelle === "vgl" ? null : state.wtag;
+function pubSelText(date) {
+  const w = pubSel();
+  if (w === "wt") return "Werktag typisch (Di–Do)";
+  if (w) return WTAG[w % 7];
+  const s = syfaDay(date), wd = new Date(date + "T12:00:00Z").getUTCDay() || 7;
+  return WTAG[s % 7] + (s !== wd ? " (Feiertag)" : "");
+}
+// 0 = verkehrt nicht, 1 = verkehrt, 2 = verkehrt nur mit einer VP «*» (zeitweise)
+function pubMatch(t, date) {
+  const w = pubSel();
+  const at = day => { let r = 0;   // day: Wochentag 1–7 des gewählten Tages
+    for (const v of t.VP) { const ok = !v.tage.length || v.tage.includes(((day - 1 - v.folgetag) % 7 + 7) % 7 + 1);
+      if (ok) { if (!v.begrenzt) return 1; r = 2; } }
+    return r; };
+  if (w === "wt") { const m = [2, 3, 4].map(at); return m.includes(0) ? 0 : Math.max(...m); }
+  if (w) return at(+w);
+  let r = 0;
+  for (const v of t.VP) { const ok = !v.tage.length || v.tage.includes(syfaDay(v.folgetag ? addDays(date, -v.folgetag) : date));
+    if (ok) { if (!v.begrenzt) return 1; r = 2; } }
+  return r;
+}
 function runsOnPub(t, date) {
-  return t.VP.some(v => { if (!v.tage.length) return true; const ref = v.folgetag ? addDays(date, -v.folgetag) : date; return v.tage.includes(syfaDay(ref)); });
+  const m = pubMatch(t, date); t.zw = m === 2;
+  return m === 1 || (m === 2 && state.zw !== "aus");
 }
 function runsOn(t, date) {
   if (t.pub) return runsOnPub(t, date);
@@ -384,7 +424,7 @@ function dayTrips(date, stationSet, src) {
 
 // ---------------- Modell für Strecke + Tag ----------------
 let C = null;          // aktuelles Modell
-const state = { a: null, b: null, via: null, date: null, single: {}, quelle: "tag" };
+const state = { a: null, b: null, via: null, date: null, single: {}, quelle: "tag", wtag: null, zw: "abg" };
 const nrKey = f => String(f).replace(/^0+/, "").replace(/\+\d+$/, "").replace(/[A-Za-z]+$/, "");
 const VGL = { gleich: "wie publiziert", abw: "abweichend (> 3′)", nurP: "publiziert, verkehrt heute nicht", nurT: "verkehrt, nicht publiziert", G: "Güterzug (nur Publikation)", L: "Lok/Leer (nur Publikation)" };
 // Tagesfahrplan (HRDF) und Publikation über die Zugnummer abgleichen
@@ -578,7 +618,7 @@ function showPanel(r) {
   ${r.from ? `<div class="muted">↺ vermutlich aus ${esc(r.from.name)} (von ${esc(r.from.von)}, an ${fmt(r.from.arr)})</div>` : ""}
   <div class="stops">${r.ev.map(e => `<span class="${e[3] ? "" : "pass"}">${esc(C.stations[e[0]])} ${e[3] ? (e[1] != null && e[2] != null && Math.round(e[2]) - Math.round(e[1]) >= 2 ? fmt(e[1]) + "–" + fmt(e[2]) : fmt(tim(e))) : "| ~" + fmt(e[1])}</span>`).join("")}</div>
   <div><button class="chip" onclick="showZug('${esc(r.t.fnr)}','${r.t.pub ? "pub" : "tag"}')">Zuglauf auf der Karte ↗</button></div>
-  ${r.t.pub ? `<div class="muted">Publikation: VP ${esc(r.t.vp)} = ${esc(vpText(r.t.VP))} · Fahrplanfeld ${esc(r.t.felder.join(", "))}</div>` : ""}
+  ${r.t.pub ? `<div class="muted">Publikation: VP ${esc(r.t.vp)} = ${esc(vpText(r.t.VP))} · Fahrplanfeld ${esc(r.t.felder.join(", "))}${r.t.zw ? " · <b>an diesem Tag nur zeitweise (*)</b>" : ""}</div>` : ""}
   ${r.t.vgl && r.t.vgl.key === "abw" ? `<div class="w-bad">Abweichung zur Publikation: bis ${Math.round(r.t.vgl.mx)}′ (${esc(D.S[r.t.vgl.at].name)}: heute ${fmt(r.t.vgl.th)}, publiziert ${fmt(r.t.vgl.tp)})</div>` : ""}
   ${r.t.vgl && r.t.vgl.key === "gleich" ? `<div class="muted">wie publiziert (max. ${Math.round(r.t.vgl.mx)}′ Unterschied, VP ${esc(r.t.vgl.vp)})</div>` : ""}
   ${r.next ? `<div class="muted">→ weiter: ${esc(r.next[0])} an ${fmt(r.next[1])} · Ziel ${esc(r.dest[0])} an ${fmt(r.dest[1])}</div>` : ""}
@@ -663,7 +703,7 @@ function drawBF(scroll) {
     for (const e of r.ev) { const x = X(C.km[e[0]]); if (e[1] != null) pts.push([x, Y(e[1])]); if (e[2] != null) pts.push([x, Y(e[2])]); }
     if (pts.length < 2) continue;
     const d = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join("");
-    const g = el("g", { class: "trn", "data-id": r.id }, svg);
+    const g = el("g", { class: "trn" + (r.t.zw && state.zw === "abg" ? " zw" : ""), "data-id": r.id }, svg);
     el("path", { d, fill: "none", stroke: "var(--surface-1)", "stroke-width": 5, "stroke-linejoin": "round" }, g);
     el("path", { d, fill: "none", stroke: `var(${s.c})`, "stroke-width": 2, "stroke-linejoin": "round", "stroke-dasharray": s.dash ? "7 4" : "none" }, g);
     for (const e of r.ev) if (e[3]) el("circle", { cx: X(C.km[e[0]]), cy: Y(timD(e)), r: 1.8, fill: `var(${s.c})` }, g);
@@ -806,7 +846,7 @@ function drawKB(target, printCols) {
     const allRuns = runs; const step = printCols || allRuns.length;
     for (let b0 = 0; b0 < allRuns.length; b0 += step) { runs = allRuns.slice(b0, b0 + step);
     const wrap = h("div", null, "tblwrap"), T = h("table", null, "kb"); wrap.appendChild(T); host.appendChild(wrap);
-    let html = "<thead><tr><th class='st'></th>" + runs.map(r => `<th class="tr" data-id="${r.id}" style="--c:var(${SER[r.series].c})">${esc(r.series)}<br>${esc(r.fnr)}</th>`).join("") + "</tr></thead><tbody>";
+    let html = "<thead><tr><th class='st'></th>" + runs.map(r => `<th class="tr" data-id="${r.id}" style="--c:var(${SER[r.series].c})">${esc(r.series)}<br>${esc(r.fnr)}${r.t.zw ? "*" : ""}</th>`).join("") + "</tr></thead><tbody>";
     html += "<tr><td class='st anab'>von</td>" + runs.map(r => `<td class="vn" data-id="${r.id}">${r.von !== C.stations[r.ev[0][0]] ? esc(r.von) : ""}</td>`).join("") + "</tr>";
     for (const i of order) {
       const maj = C.major.has(C.stations[i]);
@@ -834,6 +874,7 @@ function drawKB(target, printCols) {
     }
     html += "<tr><td class='st anab'>nach</td>" + runs.map(r => `<td class="vn" data-id="${r.id}">${r.nach !== C.stations[r.ev[r.ev.length - 1][0]] ? esc(r.nach) : ""}</td>`).join("") + "</tr></tbody>";
     T.innerHTML = html;
+    if (state.zw === "abg") { const zw = new Set(runs.filter(r => r.t.zw).map(r => r.id)); if (zw.size) T.querySelectorAll("[data-id]").forEach(c => { if (zw.has(c.dataset.id)) c.classList.add("zw"); }); }
     T.querySelectorAll("th.tr").forEach(th => th.onclick = () => { select(th.dataset.id); $("bf").scrollIntoView({ behavior: "smooth" }); });
     } }
   host.appendChild(h("p", "„|“ = Durchfahrt. Strich über der Zeit = Zug beginnt hier, Strich unter der Zeit = Zug endet hier (↺ = vermutlich Wende). ↑ = kommt von einer anderen Strecke, ↓ = fährt auf einer anderen Strecke weiter (Tooltip). Bahnhöfe ohne Halt sind ausgeblendet.", "note"));
@@ -945,7 +986,7 @@ function drawVGL() {
   if (state.quelle === "tag" || !PUB) return;
   const m = PUB.meta;
   if (state.quelle === "pub") {
-    host.appendChild(h("p", `Publizierter Fahrplan aus den grafischen Fahrplänen (Quelle: grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur, Fahrplan & Netzdesign); Lizenz bzw. Nutzungsbedingungen ungeklärt; ${pubJahrText()}, ${m.felder} Fahrplanfelder, Stand ${esc(m.erzeugt)}). Gezeigt sind alle Züge, deren Verkehrsperiode den Wochentag des gewählten Datums enthält; eidg. Feiertage zählen als Sonntag. Baustellen und Tagesänderungen sind darin <b>nicht</b> enthalten – dafür «Vergleich».`, "note"));
+    host.appendChild(h("p", `Publizierter Fahrplan aus den grafischen Fahrplänen (Quelle: grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur, Fahrplan & Netzdesign); Lizenz bzw. Nutzungsbedingungen ungeklärt; ${pubJahrText()}, ${m.felder} Fahrplanfelder, Stand ${esc(m.erzeugt)}). Gezeigt: ${state.wtag == null ? "alle Züge, deren Verkehrsperiode den Wochentag des gewählten Datums enthält (eidg. Feiertage zählen als Sonntag)" : state.wtag === "wt" ? "alle Züge, die laut Verkehrsperiode Di, Mi und Do verkehren («Werktag typisch»)" : "alle Züge, deren Verkehrsperiode den gewählten Wochentag enthält"}. Verkehrsperioden mit * gelten nur während eines Teils der Fahrplanperiode (wann, sagt die Publikation nicht) – ${state.zw === "aus" ? "ausgeblendet" : state.zw === "abg" ? "blass gezeichnet, im Kursbuch mit *" : "normal gezeichnet"}. Baustellen und Tagesänderungen sind darin <b>nicht</b> enthalten – dafür «Vergleich».`, "note"));
     return;
   }
   if (!VGLSTAT) return;
@@ -995,7 +1036,7 @@ function zugVarianten(nr, quelle, date) {
 async function showZug(nr, quelle, idx) {
   quelle = quelle || state.zugQuelle || "pub";
   if (quelle !== "tag" && !PUB) { try { await loadPub(); } catch (e) { quelle = "tag"; } }
-  state.zug = nr; state.zugQuelle = quelle;
+  state.zug = nr; state.zugQuelle = quelle; showPubTag();
   const host = $("zug"); host.hidden = false; host.innerHTML = "";
   let V = zugVarianten(nr, quelle, state.date);
   if (!V.length && quelle === "pub") { V = zugVarianten(nr, "tag", state.date); quelle = "tag"; }
@@ -1004,18 +1045,18 @@ async function showZug(nr, quelle, idx) {
   const qs = h("span", null, "ctl"); qs.style.marginLeft = "0";
   [["pub", "Publikation"], ["tag", "Tagesfahrplan"]].forEach(([q, l]) => { const b = h("button", l); b.setAttribute("aria-pressed", q === quelle); b.onclick = () => showZug(nr, q); qs.appendChild(b); });
   hd.appendChild(qs);
-  const zu = h("button", "✕ schliessen", "chip"); zu.onclick = () => { host.hidden = true; state.zug = null; updateURL(); }; hd.appendChild(zu);
+  const zu = h("button", "✕ schliessen", "chip"); zu.onclick = () => { host.hidden = true; state.zug = null; showPubTag(); updateURL(); }; hd.appendChild(zu);
   host.appendChild(hd);
   if (!V.length) { host.appendChild(h("p", `Kein Zug mit der Nummer ${esc(nr)} ${quelle === "pub" ? "in der Publikation" : "im Tagesfahrplan"}.`, "meldung")); updateURL(); return; }
   V.sort((a, b) => (b.runs - a.runs) || ((a.t.dep.find(x => x != null) ?? 0) - (b.t.dep.find(x => x != null) ?? 0)));
   idx = Math.min(idx || 0, V.length - 1);
   if (V.length > 1) { const bar = h("div", null, "bar");
     V.forEach((v, i) => { const t = v.t, t0 = t.dep.find(x => x != null);
-      const b = h("button", `${esc(D.S[t.st[0]].name)} ${fmt(t0)} → ${esc(D.S[t.st[t.st.length - 1]].name)}${v.runs ? "" : " (nicht am " + dateDE(state.date) + ")"}`, "chip");
+      const b = h("button", `${esc(D.S[t.st[0]].name)} ${fmt(t0)} → ${esc(D.S[t.st[t.st.length - 1]].name)}${v.runs ? (t.pub && t.zw ? " (zeitweise *)" : "") : t.pub ? " (nicht " + pubSelText(state.date) + ")" : " (nicht am " + dateDE(state.date) + ")"}`, "chip");
       b.setAttribute("aria-pressed", i === idx); b.onclick = () => showZug(nr, quelle, i); bar.appendChild(b); });
     host.appendChild(bar); }
   const v = V[idx], t = v.t;
-  const info = t.pub ? `${PKAT[t.kat]} · VP ${esc(t.vp)} = ${esc(vpText(t.VP))} · Fahrplanfelder ${esc(t.felder.join(", "))}`
+  const info = t.pub ? `${PKAT[t.kat]} · VP ${esc(t.vp)} = ${esc(vpText(t.VP))} · ${v.runs ? "verkehrt" : "verkehrt nicht"} ${esc(pubSelText(state.date))}${v.runs && t.zw ? " (nur zeitweise *)" : ""} · Fahrplanfelder ${esc(t.felder.join(", "))}`
     : `${esc(series(t))} · ${v.runs ? "verkehrt am " + dateDE(state.date) : "verkehrt nicht am " + dateDE(state.date)}`;
   host.appendChild(h("p", info, "muted"));
   // Karte
@@ -1071,9 +1112,12 @@ function recompute(scroll) {
   if (!C) { $("haupt").hidden = true; $("meldung").textContent = "Keine Fahrten gefunden, die diese Bahnhöfe verbinden. Versuche einen Bahnhof bei «Über»."; return; }
   $("haupt").hidden = false; sel = null;
   const d = state.date, wd = WD[new Date(d + "T12:00:00").getDay()];
-  const qtxt = { tag: "", pub: ` · Publikation (grafischer Fahrplan${PUB && PUB.meta.jahr ? " " + PUB.meta.jahr : ""}) für ${WTAG[syfaDay(d) % 7]}`, vgl: " · Vergleich mit Publikation" }[state.quelle];
-  $("titel").textContent = `${D.S[state.a].name} → ${D.S[state.b].name}${state.via != null ? " über " + D.S[state.via].name : ""} · ${wd} ${dateDE(d)}${qtxt}`;
+  const qtxt = { tag: "", pub: ` · Publikation (grafischer Fahrplan${PUB && PUB.meta.jahr ? " " + PUB.meta.jahr : ""}) für ${pubSelText(d)}${state.zw === "aus" ? ", ohne zeitweise (*)" : ""}`, vgl: " · Vergleich mit Publikation" }[state.quelle];
+  const datTxt = state.quelle === "pub" && state.wtag != null ? "" : ` · ${wd} ${dateDE(d)}`;
+  $("titel").textContent = `${D.S[state.a].name} → ${D.S[state.b].name}${state.via != null ? " über " + D.S[state.via].name : ""}${datTxt}${qtxt}`;
   let msg = `${C.runs.length} Fahrten auf ${Math.round(C.km[C.km.length - 1])} km`;
+  const nZw = new Set(C.runs.filter(r => r.t.pub && r.t.zw).map(r => r.t.i)).size;
+  if (state.quelle !== "tag" && nZw) msg += ` · ${nZw} Züge nur zeitweise (*)${state.zw === "abg" ? ", blass gezeichnet" : ""}`;
   drawVGL();
   if (C.cor.joined) msg += ` · zusammengesetzt über ${C.cor.joined.map(s => D.S[s].name).join(", ")}`;
   $("meldung").innerHTML = esc(msg);
@@ -1089,6 +1133,8 @@ function updateURL() {
   if (state.via != null) p.set("ueber", D.S[state.via].name); p.set("datum", state.date);
   if (state.zug) { p.set("zug", nrKey(state.zug)); if (state.zugQuelle === "tag") p.set("zugquelle", "tag"); }
   if (state.quelle !== "tag") p.set("quelle", state.quelle);
+  if (state.wtag != null && (state.quelle === "pub" || (state.zug && state.zugQuelle !== "tag"))) p.set("wtag", state.wtag);
+  if (state.zw !== "abg") p.set("zw", state.zw);
   if (state.quelle !== "tag" && PUB && PUB.meta.jahr && PUBJ && PUB.meta.jahr !== PUBJ.standard) p.set("pubjahr", PUB.meta.jahr);
   const ov = Object.entries(state.single).map(([k, v]) => k + ":" + (v ? 1 : 2)).join(","); if (ov) p.set("gleise", ov);
   try { history.replaceState(null, "", "?" + p.toString()); } catch (e) { /* in eingebetteten Vorschauen nicht erlaubt */ }
@@ -1162,6 +1208,8 @@ function setKopf() {
   $("dHeute").onclick = () => setDate(new Date().toISOString().slice(0, 10));   // setDate wechselt bei Bedarf das Jahr
   document.querySelectorAll("#quelle button").forEach(b => b.onclick = () => setQuelle(b.dataset.q));
   $("pubJahr").onchange = e => setPubJahr(e.target.value);
+  document.querySelectorAll("#wtagWahl button").forEach(b => b.onclick = () => { state.wtag = b.dataset.w || null; pubTagNeu(); });
+  document.querySelectorAll("#zwWahl button").forEach(b => b.onclick = () => { state.zw = b.dataset.zw; pubTagNeu(); });
   $("zugform").addEventListener("submit", e => { e.preventDefault(); const v = $("inZ").value.trim(); if (v) showZug(v, PUB || state.quelle !== "tag" ? "pub" : "pub"); });
   $("note").innerHTML = "Quelle: HRDF (opentransportdata.swiss), aufbereitet mit VXstone/NGE-fahrplan. Enthält alle Bahnfahrten der Schweizer Fahrplandaten, auch grenznahe Strecken im Ausland. Kilometer: Luftlinie zwischen aufeinanderfolgenden Halte- und Durchfahrtspunkten. Durchfahrtszeiten ohne Angabe linear geschätzt. Züge ohne Zwischenpunkte (z. B. IC Bern–Thun) bekommen vermutete Durchfahrten: Weg des Zuges in der Publikation (grafische Fahrpläne, Regelweg), sonst schnellster Weg im Gleisnetz von VXstone/topo-daten (OSM; im Ausland über den Fahrplan) (" + (D.nDW || 0) + " Abschnitte, " + (D.nVerm || 0).toLocaleString("de-CH") + " Lücken gefüllt); im Zugfeld mit ~ markiert. Gleiszahlen je Abschnitt aus VXstone/topo-daten (Regionen " + (GL ? Object.keys(GL.meta.regionen).join(", ") : "–") + "; Daten © OpenStreetMap-Mitwirkende, ODbL), übrige Abschnitte aus Begegnungen geschätzt. Durchbindungen nach gleicher Zugnummer; Wenden (↺) sind Vermutungen. «Publikation», «Vergleich» und Güterzüge: grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur, Fahrplan & Netzdesign); Lizenz bzw. Nutzungsbedingungen ungeklärt.";
   const p = new URLSearchParams(location.search);
@@ -1172,6 +1220,9 @@ function setKopf() {
   if (!(p.get("von") && p.get("nach"))) { const m = $("meldung"); m.appendChild(h("span", "Beispiele: ", "muted"));
     [["Andelot", "Saint-Claude"], ["Neuchâtel", "Frasne"], ["Biel/Bienne", "Moutier"], ["Bern", "Thun"]].forEach(([x, y]) => { const b = h("button", esc(x + " – " + y), "chip"); b.onclick = () => { $("inA").value = x; $("inB").value = y; $("inV").value = ""; go(); }; m.appendChild(b); }); }
   if (p.get("pubjahr")) pubJahr = +p.get("pubjahr");
+  if (/^([1-7]|wt)$/.test(p.get("wtag") || "")) state.wtag = p.get("wtag");
+  if (["normal", "abg", "aus"].includes(p.get("zw"))) state.zw = p.get("zw");
+  showPubTag();
   if (["pub", "vgl"].includes(p.get("quelle"))) { state.quelle = p.get("quelle"); document.querySelectorAll("#quelle button").forEach(b => b.setAttribute("aria-pressed", b.dataset.q === state.quelle)); try { await loadPub(); } catch (e) { state.quelle = "tag"; } showPubJahr(); }
   if (p.get("zug")) { $("inZ").value = p.get("zug"); showZug(p.get("zug"), p.get("zugquelle") || "pub"); }
   if (p.get("von") && p.get("nach")) { $("inA").value = p.get("von"); $("inB").value = p.get("nach"); $("inV").value = p.get("ueber") || ""; const keep = { ...state.single }; go(); if (Object.keys(keep).length) { state.single = keep; recompute(false); } }

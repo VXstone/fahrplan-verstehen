@@ -89,3 +89,11 @@ table.list th{color:var(--text-secondary);font-weight:600}
   #druck .note{font-size:8px}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+/* Publikation: Wochentag-Wähler, zeitweise (*) */
+.ctl[hidden],.datum[hidden]{display:none}
+#pubtag{margin-top:4px}
+#pubtag .ctl{margin-left:0;flex-wrap:wrap}
+.nebensache #inD,.nebensache #wtag,.nebensache #dPrev,.nebensache #dNext,.nebensache #dHeute{opacity:.45}
+.trn.zw{opacity:.4}
+.trn.zw.hl{opacity:1}
+table.kb .zw{opacity:.5}
