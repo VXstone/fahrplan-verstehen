@@ -69,6 +69,15 @@ Die Spalten entsprechen dem Blatt «Güterzüge» der Güterzug-Tabelle; die Reg
 Der Workflow legt die drei Dateien ins Release `daten`. Lokal:
 `python tools/gz_list.py --pub web/data/publikation.json.gz --fahrplan web/data/fahrplan.json.gz --nge ../NGE-fahrplan --out web/data`
 
+### Güterzüge als Netzgrafik `gueter_nge.zip`
+
+Der Workflow ruft `python -m nge_fahrplan gueter` aus [VXstone/NGE-fahrplan](https://github.com/VXstone/NGE-fahrplan)
+auf (Regeln dort im README, Abschnitt «Güterzüge als Netzgrafik»): je **Mo, Di–Fr, Sa, So** eine Datei für den
+Netzgrafik-Editor mit den Systemtrassen der Güterzüge (Farbe = Achse, zeitweise (*) getrennt), dazu `…_alle.json`
+mit allen Lagen, `…_linien.json` (Zugnummern je Trasse) und den Abgleich mit der Handskizze Güter West
+(`gueter_<J>_abgleich_skizze.md`). Im Release `daten`: `gueter_nge.zip` mit allem, die vier Tagesdateien und der Abgleich.
+In NGE: Datei über «Netzgrafik importieren» laden.
+
 ### Gleiszahlen `gleise.json`, Prüfliste `gueterabschnitte.csv`
 
 `tools/build_gleise.py` übernimmt die Gleiszahl je Abschnitt aus [VXstone/topo-daten](https://github.com/VXstone/topo-daten)
