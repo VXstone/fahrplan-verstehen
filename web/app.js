@@ -1275,17 +1275,40 @@ function drawGV() {
   const lg = h("div", null, "legend-sym");
   lg.innerHTML = [5, 25, 100, 250].map(n => `<span><svg width="34" height="16"><line x1="2" x2="32" y1="8" y2="8" stroke="var(--text-secondary)" stroke-width="${gvBreite(n).toFixed(1)}" stroke-linecap="round"/></svg> ${n}</span>`).join("") + `<span>blass = nur zeitweise (*)</span><span>grau = Netz aus allen Fahrten</span>`;
   host.appendChild(lg);
-  // Ziehen / Zoomen / Antippen
-  let drag = null;
-  svg.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, tx: V.tx, ty: V.ty, moved: false }; svg.setPointerCapture(e.pointerId); });
-  svg.addEventListener("pointermove", e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
-    if (drag.moved) { V.tx = drag.tx + dx; V.ty = drag.ty + dy; world.setAttribute("transform", `translate(${V.tx},${V.ty}) scale(${V.z})`); } });
-  svg.addEventListener("pointercancel", () => { drag = null; });   // senkrecht wischen scrollt die Seite (touch-action: pan-y)
-  svg.addEventListener("pointerup", e => { const d0 = drag; drag = null; if (!d0) return;
-    if (d0.moved) { gvLabels(gL, P, M); return; }
+  // Ziehen / Zoomen / Antippen: ein Finger bzw. Maus verschiebt, zwei Finger zoomen; die Beschriftung läuft mit
+  const ptr = new Map();
+  let drag = null, raf = 0;
+  const bb0 = () => svg.getBoundingClientRect();
+  const zeichne = () => { world.setAttribute("transform", `translate(${V.tx},${V.ty}) scale(${V.z})`);
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; gvLabels(gL, P, M); }); };
+  const start = () => {   // Ausgangslage für die aktuellen Finger
+    const p = [...ptr.values()], b = bb0();
+    const cx = p.reduce((a, q) => a + q.x, 0) / p.length - b.left, cy = p.reduce((a, q) => a + q.y, 0) / p.length - b.top;
+    const d = p.length > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0;
+    drag = { cx, cy, d, tx: V.tx, ty: V.ty, z: V.z, moved: drag ? drag.moved : false };
+  };
+  svg.addEventListener("pointerdown", e => { ptr.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { svg.setPointerCapture(e.pointerId); } catch (x) { /* synthetisch */ } if (ptr.size === 1) drag = null; start(); });
+  svg.addEventListener("pointermove", e => {
+    if (!ptr.has(e.pointerId) || !drag) return;
+    ptr.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const p = [...ptr.values()], b = bb0();
+    const cx = p.reduce((a, q) => a + q.x, 0) / p.length - b.left, cy = p.reduce((a, q) => a + q.y, 0) / p.length - b.top;
+    if (Math.abs(cx - drag.cx) + Math.abs(cy - drag.cy) > 4 || p.length > 1) drag.moved = true;
+    if (!drag.moved) return;
+    let z = drag.z;
+    if (p.length > 1 && drag.d) z = Math.max(1, Math.min(40, drag.z * Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) / drag.d));
+    const k = z / drag.z;   // Punkt unter der Fingermitte bleibt unter der Fingermitte
+    V.z = z; V.tx = cx - (drag.cx - drag.tx) * k; V.ty = cy - (drag.cy - drag.ty) * k;
+    zeichne();
+  });
+  const ende = e => { const d0 = drag, war = ptr.size; ptr.delete(e.pointerId);
+    if (ptr.size) { start(); return; }   // ein Finger bleibt: dort weiterziehen
+    drag = null; if (!d0) return;
+    if (d0.moved || war > 1 || e.type === "pointercancel") { gvLabels(gL, P, M); return; }
     const hitEl = document.elementsFromPoint(e.clientX, e.clientY).find(x => x.dataset && x.dataset.k);
-    if (hitEl) { gvSel = hitEl.dataset.k; drawGV(); $("gvdet").scrollIntoView({ behavior: "smooth", block: "nearest" }); } });
+    if (hitEl) { gvSel = hitEl.dataset.k; drawGV(); $("gvdet").scrollIntoView({ behavior: "smooth", block: "nearest" }); } };
+  svg.addEventListener("pointerup", ende);
+  svg.addEventListener("pointercancel", ende);
   svg.addEventListener("wheel", e => { e.preventDefault(); const bb = svg.getBoundingClientRect(); gvZoom(e.deltaY < 0 ? 1.25 : 1 / 1.25, e.clientX - bb.left, e.clientY - bb.top); }, { passive: false });
   // Abschnitt
   const det = h("div", null); det.id = "gvdet"; host.appendChild(det);

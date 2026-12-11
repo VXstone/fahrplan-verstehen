@@ -398,7 +398,7 @@ def km(p, q):
     return math.hypot((p[1] - q[1]) * kx, (p[0] - q[0]) * 111.3)
 
 
-VMAX = {"G": 150, "L": 150}   # km/h Luftlinie zwischen zwei Punkten; darüber ist es kein Zug, sondern zwei
+VMAX = {"G": 110, "L": 150}   # Güterzüge fahren höchstens 100–120 km/h, Luftlinie ist kürzer als das Gleis   # km/h Luftlinie zwischen zwei Punkten; darüber ist es kein Zug, sondern zwei
 
 
 def zeit_ort(pts, kat, stat):
@@ -406,24 +406,31 @@ def zeit_ort(pts, kat, stat):
     (50332, 61091: Punkte springen in 0–2′ 30–50 km hin und her). Behalten wird die längste Folge von Punkten, in der
     jeder Schritt mit höchstens VMAX zu schaffen ist; Punkte ohne Koordinaten bleiben. Bliebe weniger als die Hälfte,
     bleibt der Lauf, wie er ist (Vereina: Zeiten im RhB-Blatt zu knapp, Pischahorn–Vereina Süd 4,4 km in 1′)."""
-    def ok(i, j):
+    def dist(i, j):
         si, sj = pts[i][0], pts[j][0]
-        if si not in POS or sj not in POS:
-            return True
-        d = km(POS[si], POS[sj])
+        return km(POS[si], POS[sj]) if si in POS and sj in POS else 0
+
+    def ok(i, j):
+        dt = pts[j][1] - pts[i][2]
+        if dt < -2:   # Zeit läuft rückwärts (Abfahrt nach der Ankunft des nächsten): andere Lage
+            return False
+        d = dist(i, j)
         if d <= 2:
             return True
-        dt = pts[j][1] - pts[i][2]
         return dt > 0 and d / (dt / 60) <= VMAX[kat]
     n = len(pts)
     if all(ok(i, i + 1) for i in range(n - 1)):
         return pts
+    # Wert einer Folge = Punkte, je Sprung > 6 km 5 Punkte weniger (ausser Sprüngen, die viele Züge machen: Basistunnel): zweigt der Leser an einem Knoten auf die
+    # Linie eines anderen Zugs ab (50581 Othmarsingen → Heitersberg statt Birr), gewinnt der Ast ohne Sprung zum
+    # nächsten Stück, auch wenn der falsche mehr Punkte hat
     best, prev = [1] * n, [-1] * n
     for j in range(n):
         for i in range(j):
-            if best[i] + 1 > best[j] and ok(i, j):
-                best[j], prev[j] = best[i] + 1, i
-    j = max(range(n), key=lambda k: best[k])
+            w = best[i] + 1 - (5 if dist(i, j) > 6.0 and (pts[i][0], pts[j][0]) not in SPRUNG_OK else 0)
+            if w > best[j] and ok(i, j):
+                best[j], prev[j] = w, i
+    j = max(range(n), key=lambda k: (best[k], k))
     keep = []
     while j >= 0:
         keep.append(j)
@@ -435,6 +442,45 @@ def zeit_ort(pts, kat, stat):
     return [pts[k] for k in reversed(keep)]
 
 
+# Sprünge > 6 km, die mindestens 3 verschiedene Nummern im Rohstück machen, sind echt (Basistunnel, Neubaustrecke)
+_sprung = defaultdict(set)
+for (_k, _z), _pcs in P.items():
+    for _pc in _pcs:
+        for (_a, _, _), (_b, _, _) in zip(_pc["pts"], _pc["pts"][1:]):
+            if _a in POS and _b in POS and km(POS[_a], POS[_b]) > 6.0:
+                _sprung[(_a, _b)].add(_z)
+SPRUNG_OK = {k for k, v in _sprung.items() if len(v) >= 3}
+SPRUNG_OK |= {(b, a) for a, b in SPRUNG_OK}
+
+
+def anschluss(roh, stat):
+    """Läufe derselben Nummer verbinden, wenn einer höchstens 3 km und 0–20′ nach dem Ende eines anderen beginnt
+    (50581: Stück bis Brugg AG Süd, nächstes ab Brugg AG – verschiedene Punkte, merge() verbindet sie nicht)."""
+    weiter = True
+    while weiter:
+        weiter = False
+        for a in roh:
+            for b in roh:
+                if a is b or a[1] != b[1]:
+                    continue
+                (sa, _, ea), (sb, ab_, _) = a[2][-1], b[2][0]
+                if sa not in POS or sb not in POS or km(POS[sa], POS[sb]) > 3:
+                    continue
+                dt = (ab_ - ea) % 1440
+                if dt > 20:
+                    continue
+                verschieb = ea + dt - ab_
+                a[0] = a[0] + b[0]
+                a[2] = a[2] + [(s, an + verschieb, ab + verschieb) for s, an, ab in b[2]]
+                roh.remove(b)
+                stat["laeufe_verbunden"] += 1
+                weiter = True
+                break
+            if weiter:
+                break
+    return roh
+
+
 tr = []
 for (kat, zug), pieces in P.items():
     good = [pc for pc in pieces if plausibel(kat, zug, pc["pts"])]
@@ -443,11 +489,16 @@ for (kat, zug), pieces in P.items():
     var = [pc for pc in good if pc["variante"]]
     laeufe = varianten(haupt, var) if var else [(g, None) for g in haupt]
     mstat["varianten"] += sum(1 for _, v in laeufe if v)
+    roh = []
     for g, nur_vp in laeufe:
         pts = merge(g, mstat)
-        if len(pts) < 2:
-            continue
-        pts = unwrap(pts) if kat == "R" else zeit_ort(unwrap(pts), kat, mstat)   # Reisezüge: HRDF-Prüfung oben
+        if len(pts) >= 2:
+            roh.append([g, nur_vp, unwrap(pts)])
+    if kat != "R":
+        roh = anschluss(roh, mstat)
+    for g, nur_vp, pts in roh:
+        if kat != "R":
+            pts = zeit_ort(pts, kat, mstat)   # Reisezüge: HRDF-Prüfung oben
         if len(pts) < 2:
             continue
         vps = defaultdict(int)
