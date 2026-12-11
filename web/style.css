@@ -101,7 +101,7 @@ table.kb .zw{opacity:.5}
 #gvKnopf[aria-pressed="false"]{opacity:1}
 #gvKnopf[aria-pressed="true"]{background:var(--surface-2);font-weight:600}
 .gvbox{position:relative}
-.gvsvg{touch-action:pan-y}
+.gvsvg{touch-action:none}   /* Karte: ein Finger verschiebt, zwei zoomen; Seite scrollt ausserhalb der Karte */
 .gvsvg{display:block;cursor:grab;user-select:none}
 .gvsvg:active{cursor:grabbing}
 .gvzoom{position:absolute;top:8px;right:8px;display:flex;flex-direction:column;gap:4px;z-index:2}

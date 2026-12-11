@@ -52,7 +52,9 @@ laut HRDF anderswo fährt (Fehllesungen). Wo sich Felder überlappen, wird jeder
 bei Widerspruch gilt die Zeit, die die meisten Felder zeigen, sonst die des Stücks, das weiter innen liegt
 (`meta.ueberlappung` zählt das). Güter- und Lok/Leerzüge werden zusätzlich plausibilisiert: ein Halt über 90′ am
 Ende eines Stücks wird auf die Zeit gekürzt, die zum Nachbarpunkt passt (der Leser hängt dort oft einen fremden
-senkrechten Strich an); unmögliche Sprünge (> 150 km/h Luftlinie) fallen weg, solange mindestens die Hälfte des Laufs bleibt;
+senkrechten Strich an); Stücke derselben Nummer, die ≤ 3 km und ≤ 20′ auseinander enden und beginnen, werden verbunden; unmögliche Sprünge
+(Güterzüge > 110 km/h Luftlinie, Zeit rückwärts) fallen weg, solange mindestens die Hälfte des Laufs bleibt – zwischen
+zwei Ästen gewinnt der ohne Sprung > 6 km, ausser die Sprünge machen viele Züge (Basistunnel);
 fehlt einem Zug in einem Feld die Linie, wird die Lücke mit dem häufigsten Weg der anderen Güterzüge gefüllt
 (Durchfahrt mit Merkmal 2 = «ergänzt»), wo nicht alle springen (Basistunnel bleiben). Reisezüge bleiben unverändert. Format: `{meta, st_add, tr: [[zugnr, kat R|G|L, felder, vp, [station, an, ab, durchfahrt, …]]]}`;
 `st_add` wird an `st` angehängt. Verkehrsperioden nach der Zeichenerklärung der SBB (`15` = Mo–Fr, `269` = Werktage Di–Sa,
