@@ -279,21 +279,34 @@ const tLabel = t => `${series(t)} ${String(t.fnr).replace(/^0+/, "").replace(/\+
 
 // ---------------- Bahnhofssuche ----------------
 let nameIdx = null;
+// Suche ohne Rücksicht auf Punkte, Bindestriche, Akzente und Gross/klein: «St Gallen», «st.gallen», «Zurich», «Zuerich»
+const normName = q => String(q).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/[.,\-\/()'’]/g, " ").replace(/\s+/g, " ").trim();
+const normUml = q => normName(String(q).toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue"));
 function buildNames() {
   nameIdx = new Map();
   const dl = $("bhf"); dl.innerHTML = ""; const frag = document.createDocumentFragment();
   const served = [...D.byStation.keys()].sort((x, y) => D.S[x].name.localeCompare(D.S[y].name));
+  const set = (k, s) => { if (k && !nameIdx.has(k)) nameIdx.set(k, s); };
   for (const s of served) {
-    const S = D.S[s]; nameIdx.set(S.name.toLowerCase(), s); if (S.abbr) nameIdx.set(S.abbr.toLowerCase(), s);
-    nameIdx.set(String(S.uic), s);
-    const o = document.createElement("option"); o.value = S.name; if (S.abbr) o.label = S.abbr; frag.appendChild(o);
+    const S = D.S[s];
+    set(S.name.toLowerCase(), s); if (S.abbr) set(S.abbr.toLowerCase(), s); set(String(S.uic), s);
+    set(normName(S.name), s); set(normUml(S.name), s);
+    const o = document.createElement("option"); o.value = S.name;
+    // Das Dropdown des Browsers filtert auch nach dem Label: dort die Schreibweise ohne Punkte/Akzente mitgeben
+    const plain = S.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\./g, "").replace(/\s+/g, " ");
+    const lab = [S.abbr, plain !== S.name ? plain : ""].filter(Boolean).join(" · ");
+    if (lab) o.label = lab;
+    frag.appendChild(o);
   }
   dl.appendChild(frag);
 }
 function findStation(q) {
-  if (!q) return null; q = q.trim().toLowerCase();
-  if (nameIdx.has(q)) return nameIdx.get(q);
-  for (const [k, v] of nameIdx) if (k.startsWith(q)) return v;
+  if (!q) return null; const raw = q.trim().toLowerCase();
+  if (nameIdx.has(raw)) return nameIdx.get(raw);
+  for (const k of [normName(q), normUml(q)]) if (nameIdx.has(k)) return nameIdx.get(k);
+  const n = normName(q);
+  for (const [k, v] of nameIdx) if (k.startsWith(raw) || k.startsWith(n)) return v;
   return null;
 }
 
@@ -1386,7 +1399,7 @@ function gvPfad(s) {
 }
 async function gvBildfahrplan(s) {
   const ids = gvPfad(s);
-  Object.assign(state, { fix: ids, a: ids[0], b: ids[ids.length - 1], via: null, single: {} });
+  Object.assign(state, { fix: ids, a: ids[0], b: ids[ids.length - 1], via: null, single: {}, fixNetz: false });
   $("inA").value = D.S[state.a].name; $("inB").value = D.S[state.b].name; $("inV").value = "";
   if (state.quelle === "tag") await setQuelle("pub"); else recompute(true);
   $("haupt").scrollIntoView({ behavior: "smooth" });
@@ -1408,7 +1421,9 @@ function recompute(scroll) {
   if (state.quelle !== "tag" && nZw) msg += ` · ${nZw} Züge nur zeitweise (*)${state.zw === "abg" ? ", blass gezeichnet" : ""}`;
   drawVGL();
   if (C.cor.joined) msg += ` · zusammengesetzt über ${C.cor.joined.map(s => D.S[s].name).join(", ")}`;
-  if (C.cor.fest) msg += " · feste Strecke aus der Ansicht Güterverkehr (Laufweg der Güterzüge)";
+  if (C.cor.fest) msg += state.fixNetz
+    ? " · kein durchgehender Reisezug: Weg aus dem Netz (Fahrplan und Publikation), deshalb Züge der Publikation inkl. Güterzüge"
+    : " · feste Strecke aus der Ansicht Güterverkehr (Laufweg der Güterzüge)";
   $("meldung").innerHTML = esc(msg);
   if (C.cor.variants.length) { const m = $("meldung"); m.appendChild(h("span", " · andere Wege: ", "muted"));
     C.cor.variants.forEach(([name, n]) => { const b = h("button", `über ${esc(name)} (${n})`, "chip"); b.onclick = () => { $("inV").value = name; go(); }; m.appendChild(b); }); }
@@ -1419,7 +1434,7 @@ function recompute(scroll) {
 function updateURL() {
   const p = new URLSearchParams();
   if (state.a != null) { p.set("von", D.S[state.a].name); p.set("nach", D.S[state.b].name); }
-  if (state.fix) p.set("pfad", fixUic().join(","));
+  if (state.fix) { p.set("pfad", fixUic().join(",")); if (state.fixNetz) p.set("netz", "1"); }
   if (state.via != null) p.set("ueber", D.S[state.via].name); p.set("datum", state.date);
   if (state.zug) { p.set("zug", nrKey(state.zug)); if (state.zugQuelle === "tag") p.set("zugquelle", "tag"); }
   if (state.quelle !== "tag") p.set("quelle", state.quelle);
@@ -1430,13 +1445,44 @@ function updateURL() {
   const ov = Object.entries(state.single).map(([k, v]) => k + ":" + (v ? 1 : 2)).join(","); if (ov) p.set("gleise", ov);
   try { history.replaceState(null, "", "?" + p.toString()); } catch (e) { /* in eingebetteten Vorschauen nicht erlaubt */ }
 }
-function go() {
+// Kein Reisezug verbindet die Bahnhöfe (z. B. Stein-Säckingen–Koblenz–Eglisau, reine Güterstrecke):
+// kürzester Weg im Netz aus Fahrplan und Publikation (Güterzüge, Lok/Leer). Kurze Abschnitte bevorzugt (Gewicht km^1.2),
+// damit der Weg über die Zwischenpunkte geht und nicht über die Sprünge schneller Züge.
+async function netzStrecke(a, b, via) {
+  try { await loadPub(); } catch (e) { return null; }
+  const adj = new Map(), add = (u, v, w) => { if (!adj.has(u)) adj.set(u, []); adj.get(u).push([v, w]); };
+  for (const [u, v] of netEdges()) { const w = Math.pow(Math.max(0.3, hav(D.S[u], D.S[v])), 1.2); add(u, v, w); add(v, u, w); }
+  const weg = (s, t) => {
+    const dist = new Map([[s, 0]]), prev = new Map(), heap = [[0, s]], done = new Set();
+    const push = x => { heap.push(x); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0;
+      for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+        if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+    while (heap.length) {
+      const [d, u] = pop(); if (done.has(u)) continue; done.add(u); if (u === t) break;
+      for (const [v, w] of adj.get(u) || []) if (!dist.has(v) || d + w < dist.get(v)) { dist.set(v, d + w); prev.set(v, u); push([d + w, v]); }
+    }
+    if (!done.has(t)) return null;
+    const p = [t]; while (p[0] !== s) p.unshift(prev.get(p[0])); return p;
+  };
+  if (via != null) { const p1 = weg(a, via), p2 = weg(via, b); return p1 && p2 ? p1.concat(p2.slice(1)) : null; }
+  return weg(a, b);
+}
+async function go() {
   const a = findStation($("inA").value), b = findStation($("inB").value), v = $("inV").value.trim() ? findStation($("inV").value) : null;
   if (a == null || b == null) { $("meldung").textContent = "Bahnhof nicht gefunden: " + (a == null ? $("inA").value : $("inB").value); return; }
   if ($("inV").value.trim() && v == null) { $("meldung").textContent = "Bahnhof nicht gefunden: " + $("inV").value; return; }
   if (a !== state.a || b !== state.b || v !== state.via || state.fix) state.single = {};
-  Object.assign(state, { a, b, via: v, fix: null });
+  Object.assign(state, { a, b, via: v, fix: null, fixNetz: false });
   $("inA").value = D.S[a].name; $("inB").value = D.S[b].name; if (v != null) $("inV").value = D.S[v].name;
+  if (!buildCorridor0(a, b, v)) {
+    $("meldung").textContent = "Kein durchgehender Reisezug – suche den Weg im Netz mit der Publikation (Güterzüge) …";
+    const p = await netzStrecke(a, b, v);
+    if (p && p.length >= 2) {
+      Object.assign(state, { fix: p, via: null, fixNetz: true });
+      if (state.quelle === "tag") { await setQuelle("pub"); return; }
+    }
+  }
   recompute(true);
 }
 let jahrWechsel = null;
@@ -1524,7 +1570,7 @@ function setKopf() {
   if (p.get("gv")) await openGV(p, true);
   if (p.get("pfad")) {   // feste Strecke (aus der Ansicht Güterverkehr): Bahnhöfe der Publikation brauchen die geladene Publikation
     try { await loadPub(); } catch (e) { /* ohne Publikation nur HRDF-Bahnhöfe */ }
-    fixAus(p.get("pfad").split(",").map(Number));
+    fixAus(p.get("pfad").split(",").map(Number)); state.fixNetz = p.get("netz") === "1";
     if (state.fix) { $("inA").value = D.S[state.a].name; $("inB").value = D.S[state.b].name; $("inV").value = "";
       if (p.get("gleise")) p.get("gleise").split(",").forEach(x => { const [k, v] = x.split(":"); state.single[k] = v === "1"; });
       recompute(true); }
