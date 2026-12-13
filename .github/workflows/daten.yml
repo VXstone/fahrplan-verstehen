@@ -162,6 +162,20 @@ jobs:
           pip install --quiet openpyxl
           python tools/gz_list.py --pub web/data/publikation.json.gz --fahrplan web/data/fahrplan.json.gz \
             --nge lib/nge --out web/data
+      - name: Güterzüge als NGE-Netzgrafik (Mo, Di–Fr, Sa, So; NGE-fahrplan gueter)
+        continue-on-error: true
+        run: |
+          ARGS=""
+          if [ -s web/data/gueterzuege.json ]; then ARGS="--gz web/data/gueterzuege.json"; fi
+          if [ -s lib/nge/examples/gueter_west_skizze.json ]; then ARGS="$ARGS --skizze lib/nge/examples/gueter_west_skizze.json"; fi
+          PYTHONPATH=lib/nge python -m nge_fahrplan gueter --pub web/data/publikation.json.gz --out roh/nge_gueter $ARGS
+          python - <<'PY'
+          import glob, os, zipfile
+          with zipfile.ZipFile("roh/gueter_nge.zip", "w", zipfile.ZIP_DEFLATED) as z:
+              for f in sorted(glob.glob("roh/nge_gueter/*")):
+                  z.write(f, os.path.basename(f))
+          PY
+          ls -la roh/nge_gueter roh/gueter_nge.zip
       - name: topo-daten (nur lesen) – Regionstopologien
         continue-on-error: true
         uses: actions/checkout@v4
@@ -211,6 +225,14 @@ jobs:
           for f in gueterzuege.json gueterzuege.csv gueterzuege.xlsx gleise.json gueterabschnitte.csv; do
             if [ -s web/data/$f ]; then gh release upload daten web/data/$f --clobber; fi
           done
+          # Güterzüge als NGE: ZIP mit allem, dazu die vier Tagesdateien (Systemtrassen) und der Abgleich mit der Skizze
+          if [ -s roh/gueter_nge.zip ]; then
+            gh release upload daten roh/gueter_nge.zip --clobber
+            for f in roh/nge_gueter/gueter_*_Mo.json roh/nge_gueter/gueter_*_Di-Fr.json roh/nge_gueter/gueter_*_Sa.json \
+                     roh/nge_gueter/gueter_*_So.json roh/nge_gueter/gueter_*_abgleich_skizze.md; do
+              if [ -s "$f" ]; then gh release upload daten "$f" --clobber; fi
+            done
+          fi
           ls -la web/data
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
