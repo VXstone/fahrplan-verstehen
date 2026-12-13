@@ -28,6 +28,12 @@ dann zeigt die Seite für diesen Tag:
   Abschnitte wie `gueterabschnitte.csv` (Gegenprobe: alle Verkehrsperioden zusammen ergeben genau die Zahlen der CSV);
   die CSV hat keinen Wochentag, deshalb rechnet die Seite aus `publikation.json.gz` und nimmt die Achse aus `gueterzuege.json`.
 
+- **Bahnhof eingeben:** Name, Kürzel (BN, STS) oder UIC; Punkte, Bindestriche, Akzente und Gross/klein zählen nicht
+  («St Gallen Haggen», «Zuerich HB»). Das Dropdown zeigt dazu die Schreibweise ohne Punkte/Akzente.
+- **Strecke ohne durchgehenden Reisezug** (z. B. Stein-Säckingen – Koblenz – Eglisau, Laufenburg–Koblenz nur Güterverkehr):
+  Die Seite nimmt den kürzesten Weg im Netz aus Fahrplan und Publikation (alle Abschnitte, auf denen ein Zug fährt,
+  kurze Abschnitte bevorzugt) als feste Strecke und zeigt die Publikation mit den Güterzügen. URL: `pfad=…&netz=1`.
+
 Seite: GitHub Pages dieses Repos. Alles läuft im Browser, ohne Server.
 
 Übergabe für die Weiterarbeit (Arbeitsweise, Datenkette, Fallstricke, offene Schritte):
