@@ -259,7 +259,9 @@ def main():
                 zeilen=len(rows), pro_tag=pro_tag,
                 klassen={k: sum(1 for r in rows if r["klasse"] == k) for k in KLASSEN + ["unklar"]},
                 achsen=dict(collections.Counter(r["achse"] for r in rows if r["achse"]).most_common()),
-                lizenz="Systemaufgabe Kundeninformation (SKI), oev-info.ch – Lizenz ungeklärt")
+                lizenz=("Verein Rollmaterialverzeichnis Schweiz (VRS), rollmaterial.ch; Daten oev-info.ch / BAV"
+                        if "VRS" in str(pub["meta"].get("quelle")) else
+                        "Systemaufgabe Kundeninformation (SKI), oev-info.ch – Lizenz ungeklärt"))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     felder = [k for _, k in SPALTEN if k]
