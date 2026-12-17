@@ -535,6 +535,14 @@ function model() {
       }
       if (i1 - i0 > 1) {   // Zwischenpunkte des Zuges, die nicht auf der Strecke liegen: weiter als 3 km von ihr weg?
         const lo = Math.min(p0, p1), hi = Math.max(p0, p1);
+        // virtuelle Punkte der HRDF (Lötschberg-Basistunnel/-Bergstrecke, Gotthard-Basistunnel/-Panoramastrecke …) benennen den Weg:
+        // führt die Strecke dazwischen über einen anderen, ist es ein Umweg, auch wenn alle Punkte nahe liegen
+        // (EC Brig–Visp–Basistunnel–Frutigen: Visp 2 km von Lalden, Tunnelpunkt 2 km von Goppenstein)
+        const virt = x => Number(D.S[x].uic) < 1e6;
+        const vc = new Set(); for (let c = lo + 1; c < hi; c++) if (virt(ids[c])) vc.add(ids[c]);
+        if (vc.size) { let vt = false, gemeinsam = false;
+          for (let k = i0 + 1; k < i1; k++) if (virt(t.st[k])) { vt = true; if (vc.has(t.st[k])) gemeinsam = true; }
+          if (vt && !gemeinsam) umweg = true; }
         for (let k = i0 + 1; k < i1 && !umweg; k++) { const q = D.S[t.st[k]]; if (q.lat == null) continue;
           let dmin = 1e9; for (let c = lo; c < hi; c++) dmin = Math.min(dmin, segKm(q, D.S[ids[c]], D.S[ids[c + 1]]));
           if (dmin > 3) umweg = true; }
@@ -1559,7 +1567,7 @@ function setKopf() {
   document.querySelectorAll("#wtagWahl button").forEach(b => b.onclick = () => { state.wtag = b.dataset.w || null; pubTagNeu(); });
   document.querySelectorAll("#zwWahl button").forEach(b => b.onclick = () => { state.zw = b.dataset.zw; pubTagNeu(); });
   $("zugform").addEventListener("submit", e => { e.preventDefault(); const v = $("inZ").value.trim(); if (v) showZug(v, PUB || state.quelle !== "tag" ? "pub" : "pub"); });
-  $("note").innerHTML = "Quelle: HRDF (opentransportdata.swiss), aufbereitet mit VXstone/NGE-fahrplan. Enthält alle Bahnfahrten der Schweizer Fahrplandaten, auch grenznahe Strecken im Ausland. Kilometer: Luftlinie zwischen aufeinanderfolgenden Halte- und Durchfahrtspunkten. Durchfahrtszeiten ohne Angabe linear geschätzt. Züge ohne Zwischenpunkte (z. B. IC Bern–Thun) bekommen vermutete Durchfahrten: Weg des Zuges in der Publikation (grafische Fahrpläne, Regelweg), sonst schnellster Weg im Gleisnetz von VXstone/topo-daten (OSM; im Ausland über den Fahrplan) (" + (D.nDW || 0) + " Abschnitte, " + (D.nVerm || 0).toLocaleString("de-CH") + " Lücken gefüllt); im Zugfeld mit ~ markiert. Gleiszahlen je Abschnitt aus VXstone/topo-daten (Regionen " + (GL ? Object.keys(GL.meta.regionen).join(", ") : "–") + "; Daten © OpenStreetMap-Mitwirkende, ODbL), übrige Abschnitte aus Begegnungen geschätzt. Durchbindungen nach gleicher Zugnummer und Spurweite; Wenden (↺) sind Vermutungen. «Publikation», «Vergleich» und Güterzüge: grafische Fahrpläne – bis Fahrplan 2026 von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur, Fahrplan & Netzdesign; Lizenz bzw. Nutzungsbedingungen ungeklärt), ab Fahrplan 2027 vom Verein Rollmaterialverzeichnis Schweiz (VRS) auf rollmaterial.ch (Daten oev-info.ch / BAV).";
+  $("note").innerHTML = "Quelle: HRDF (opentransportdata.swiss), aufbereitet mit VXstone/NGE-fahrplan. Enthält alle Bahnfahrten der Schweizer Fahrplandaten, auch grenznahe Strecken im Ausland. Kilometer: Luftlinie zwischen aufeinanderfolgenden Halte- und Durchfahrtspunkten. Durchfahrtszeiten ohne Angabe linear geschätzt. Züge ohne Zwischenpunkte (z. B. IC Bern–Thun) bekommen vermutete Durchfahrten: Weg des Zuges in der Publikation (grafische Fahrpläne, Regelweg), sonst schnellster Weg im Gleisnetz von VXstone/topo-daten (OSM; im Ausland über den Fahrplan) (" + (D.nDW || 0) + " Abschnitte, " + (D.nVerm || 0).toLocaleString("de-CH") + " Lücken gefüllt); im Zugfeld mit ~ markiert. Gleiszahlen je Abschnitt aus VXstone/topo-daten (Regionen " + (GL ? Object.keys(GL.meta.regionen).join(", ") : "–") + "; Daten © OpenStreetMap-Mitwirkende, ODbL), übrige Abschnitte aus Begegnungen geschätzt. Durchbindungen nach gleicher Zugnummer und Spurweite; Züge über einen anderen Weg (z. B. Basistunnel statt Bergstrecke) werden nicht auf die gewählte Strecke gelegt; Wenden (↺) sind Vermutungen. «Publikation», «Vergleich» und Güterzüge: grafische Fahrpläne – bis Fahrplan 2026 von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur, Fahrplan & Netzdesign; Lizenz bzw. Nutzungsbedingungen ungeklärt), ab Fahrplan 2027 vom Verein Rollmaterialverzeichnis Schweiz (VRS) auf rollmaterial.ch (Daten oev-info.ch / BAV).";
   const p = new URLSearchParams(location.search);
   let d = p.get("datum") || new Date().toISOString().slice(0, 10);
   if (d < m.start || d > m.end) d = m.start > d ? m.start : m.end;
