@@ -225,6 +225,10 @@ jobs:
             if [ -s web/data/$f ]; then gh release upload daten web/data/$f --clobber; fi
           done
           # Güterzüge als NGE: ZIP mit allem, dazu die vier Tagesdateien (Systemtrassen); kein Abgleich mit der Skizze (privat)
+          # private Handskizze: alten Abgleich aus dem Release entfernen (seit 17.12.)
+          for a in $(gh release view daten --json assets --jq '.assets[].name' | grep '_abgleich_skizze' || true); do
+            gh release delete-asset daten "$a" -y
+          done
           if [ -s roh/gueter_nge.zip ]; then
             gh release upload daten roh/gueter_nge.zip --clobber
             for f in roh/nge_gueter/gueter_*_Mo.json roh/nge_gueter/gueter_*_Di-Fr.json roh/nge_gueter/gueter_*_Sa.json \
