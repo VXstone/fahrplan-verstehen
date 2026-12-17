@@ -167,7 +167,6 @@ jobs:
         run: |
           ARGS=""
           if [ -s web/data/gueterzuege.json ]; then ARGS="--gz web/data/gueterzuege.json"; fi
-          if [ -s lib/nge/examples/gueter_west_skizze.json ]; then ARGS="$ARGS --skizze lib/nge/examples/gueter_west_skizze.json"; fi
           PYTHONPATH=lib/nge python -m nge_fahrplan gueter --pub web/data/publikation.json.gz --out roh/nge_gueter $ARGS
           python - <<'PY'
           import glob, os, zipfile
@@ -225,11 +224,11 @@ jobs:
           for f in gueterzuege.json gueterzuege.csv gueterzuege.xlsx gleise.json gueterabschnitte.csv; do
             if [ -s web/data/$f ]; then gh release upload daten web/data/$f --clobber; fi
           done
-          # Güterzüge als NGE: ZIP mit allem, dazu die vier Tagesdateien (Systemtrassen) und der Abgleich mit der Skizze
+          # Güterzüge als NGE: ZIP mit allem, dazu die vier Tagesdateien (Systemtrassen); kein Abgleich mit der Skizze (privat)
           if [ -s roh/gueter_nge.zip ]; then
             gh release upload daten roh/gueter_nge.zip --clobber
             for f in roh/nge_gueter/gueter_*_Mo.json roh/nge_gueter/gueter_*_Di-Fr.json roh/nge_gueter/gueter_*_Sa.json \
-                     roh/nge_gueter/gueter_*_So.json roh/nge_gueter/gueter_*_abgleich_skizze.md; do
+                     roh/nge_gueter/gueter_*_So.json; do
               if [ -s "$f" ]; then gh release upload daten "$f" --clobber; fi
             done
           fi

@@ -80,8 +80,8 @@ Der Workflow legt die drei Dateien ins Release `daten`. Lokal:
 Der Workflow ruft `python -m nge_fahrplan gueter` aus [VXstone/NGE-fahrplan](https://github.com/VXstone/NGE-fahrplan)
 auf (Regeln dort im README, Abschnitt «Güterzüge als Netzgrafik»): je **Mo, Di–Fr, Sa, So** eine Datei für den
 Netzgrafik-Editor mit den Systemtrassen der Güterzüge (Farbe = Achse, zeitweise (*) getrennt), dazu `…_alle.json`
-mit allen Lagen, `…_linien.json` (Zugnummern je Trasse) und den Abgleich mit der Handskizze Güter West
-(`gueter_<J>_abgleich_skizze.md`). Im Release `daten`: `gueter_nge.zip` mit allem, die vier Tagesdateien und der Abgleich.
+mit allen Lagen, `…_linien.json` (Zugnummern je Trasse).
+Im Release `daten`: `gueter_nge.zip` mit allem und die vier Tagesdateien.
 In NGE: Datei über «Netzgrafik importieren» laden.
 
 ### Gleiszahlen `gleise.json`, Prüfliste `gueterabschnitte.csv`
