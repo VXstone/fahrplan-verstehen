@@ -1008,12 +1008,18 @@ function pubJahrText() {
   if (PUBJ && PUBJ.standard && j !== PUBJ.standard) return `<b>Fahrplan ${j}</b> (Vorjahr; Tagesfahrplan ist ${hj}; Reisezüge nur am Laufweg gegen die HRDF geprüft, nicht an den Zeiten)`;
   return `<b>Fahrplan ${j}</b> (Tagesfahrplan ist ${hj}: die grafischen Fahrpläne ${hj} sind noch nicht ausgelesen)`;
 }
+function pubQuelle() {
+  // Quelle je Publikationsjahr (meta.quelle aus grafapla_<J>_zuege): bis 2026 SKI/oev-info.ch, ab 2027 VRS/rollmaterial.ch
+  const q = (PUB && PUB.meta.quelle) || "";
+  if (/VRS|rollmaterial/i.test(q)) return "grafische Fahrpläne, veröffentlicht vom Verein Rollmaterialverzeichnis Schweiz (VRS) auf rollmaterial.ch (Daten oev-info.ch / BAV, erstellt von SBB Infrastruktur bzw. den Bahnen; oev-info.ch verweist für dieses Jahr offiziell auf VRS); Bahnen ohne Blatt (u. a. RhB, MGB, MOB, BOB, CJ) aus früheren Jahren";
+  return "grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur, Fahrplan & Netzdesign); Lizenz bzw. Nutzungsbedingungen ungeklärt";
+}
 function drawVGL() {
   const host = $("vgl"); host.innerHTML = "";
   if (state.quelle === "tag" || !PUB) return;
   const m = PUB.meta;
   if (state.quelle === "pub") {
-    host.appendChild(h("p", `Publizierter Fahrplan aus den grafischen Fahrplänen (Quelle: grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur, Fahrplan & Netzdesign); Lizenz bzw. Nutzungsbedingungen ungeklärt; ${pubJahrText()}, ${m.felder} Fahrplanfelder, Stand ${esc(m.erzeugt)}). Gezeigt: ${state.wtag == null ? "alle Züge, deren Verkehrsperiode den Wochentag des gewählten Datums enthält (eidg. Feiertage zählen als Sonntag)" : state.wtag === "wt" ? "alle Züge, die laut Verkehrsperiode Di, Mi und Do verkehren («Werktag typisch»)" : "alle Züge, deren Verkehrsperiode den gewählten Wochentag enthält"}. Verkehrsperioden mit * gelten nur während eines Teils der Fahrplanperiode (wann, sagt die Publikation nicht) – ${state.zw === "aus" ? "ausgeblendet" : state.zw === "abg" ? "blass gezeichnet, im Kursbuch mit *" : "normal gezeichnet"}. Baustellen und Tagesänderungen sind darin <b>nicht</b> enthalten – dafür «Vergleich».`, "note"));
+    host.appendChild(h("p", `Publizierter Fahrplan aus den grafischen Fahrplänen (Quelle: ${pubQuelle()}; ${pubJahrText()}, ${m.felder} Fahrplanfelder, Stand ${esc(m.erzeugt)}). Gezeigt: ${state.wtag == null ? "alle Züge, deren Verkehrsperiode den Wochentag des gewählten Datums enthält (eidg. Feiertage zählen als Sonntag)" : state.wtag === "wt" ? "alle Züge, die laut Verkehrsperiode Di, Mi und Do verkehren («Werktag typisch»)" : "alle Züge, deren Verkehrsperiode den gewählten Wochentag enthält"}. Verkehrsperioden mit * gelten nur während eines Teils der Fahrplanperiode (wann, sagt die Publikation nicht) – ${state.zw === "aus" ? "ausgeblendet" : state.zw === "abg" ? "blass gezeichnet, im Kursbuch mit *" : "normal gezeichnet"}. Baustellen und Tagesänderungen sind darin <b>nicht</b> enthalten – dafür «Vergleich».`, "note"));
     return;
   }
   if (!VGLSTAT) return;
@@ -1029,7 +1035,7 @@ function drawVGL() {
       html += `<tr><td>${esc(t.name)}</td><td>${esc(VGL[r.key])}</td><td>${esc(nm(0))} ${fmt(t0)} → ${esc(nm(t.st.length - 1))}</td><td>${det}</td></tr>`; }
     html += "</table></div>";
   }
-  html += `<p class="note">Abgleich über die Zugnummer an den Bahnhöfen dieser Strecke: «wie publiziert» = höchstens 3′ Unterschied. «Publiziert, heute nicht» = Zug laut Verkehrsperiode an diesem Wochentag, aber nicht im Tagesfahrplan (Bauarbeiten, Ausfall, saisonal – die Publikation kennt Verkehrsperioden mit * nur als «zeitweise»). «Heute zusätzlich» = im Tagesfahrplan, aber ohne gleiche Nummer in der Publikation (Extrazüge, Ersatzkonzepte, andere Nummer). Güterzüge gibt es nur in der Publikation. Quelle Publikation: grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur, Fahrplan & Netzdesign); Lizenz bzw. Nutzungsbedingungen ungeklärt; automatisch ausgelesen; Reisezüge stimmen zu 98 % auf ±1,5′ mit der HRDF überein.</p>`;
+  html += `<p class="note">Abgleich über die Zugnummer an den Bahnhöfen dieser Strecke: «wie publiziert» = höchstens 3′ Unterschied. «Publiziert, heute nicht» = Zug laut Verkehrsperiode an diesem Wochentag, aber nicht im Tagesfahrplan (Bauarbeiten, Ausfall, saisonal – die Publikation kennt Verkehrsperioden mit * nur als «zeitweise»). «Heute zusätzlich» = im Tagesfahrplan, aber ohne gleiche Nummer in der Publikation (Extrazüge, Ersatzkonzepte, andere Nummer). Güterzüge gibt es nur in der Publikation. Quelle Publikation: ${pubQuelle()}; automatisch ausgelesen; Reisezüge stimmen zu 98 % auf ±1,5′ mit der HRDF überein.</p>`;
   host.innerHTML = html;
 }
 async function setQuelle(q) {
@@ -1126,7 +1132,7 @@ async function showZug(nr, quelle, idx) {
     b.onclick = async () => { $("inA").value = D.S[known[0]].name; $("inB").value = D.S[known[known.length - 1]].name; $("inV").value = "";
       if (t.pub && state.quelle === "tag") await setQuelle("pub"); go(); $("haupt").scrollIntoView({ behavior: "smooth" }); };
     host.appendChild(b); }
-  host.appendChild(h("p", `Karte: Luftlinien zwischen den Betriebspunkten, grau das Netz aus allen Fahrten. Kreise: Halt bzw. Anfang/Ende, Punkte: Durchfahrt. Quelle: ${t.pub ? "grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur, Fahrplan & Netzdesign); Lizenz bzw. Nutzungsbedingungen ungeklärt" : "HRDF, opentransportdata.swiss"}.`, "note"));
+  host.appendChild(h("p", `Karte: Luftlinien zwischen den Betriebspunkten, grau das Netz aus allen Fahrten. Kreise: Halt bzw. Anfang/Ende, Punkte: Durchfahrt. Quelle: ${t.pub ? pubQuelle() : "HRDF, opentransportdata.swiss"}.`, "note"));
   updateURL();
   host.scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -1326,7 +1332,7 @@ function drawGV() {
   // Abschnitt
   const det = h("div", null); det.id = "gvdet"; host.appendChild(det);
   gvDetail(det);
-  host.appendChild(h("p", `Quelle: grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur bzw. den Bahnen), Lizenz bzw. Nutzungsbedingungen ungeklärt; automatisch ausgelesen. Güterzug wie in der Güterzug-Tabelle (G 4xxxx–6xxxx, RhB und MGB jede G-Linie); Achse je Zugnummer aus gueterzuege.json. Abschnitte wie gueterabschnitte.csv (zwei aufeinanderfolgende Betriebspunkte eines Güterzugs, Luftlinie) – die CSV zählt alle Verkehrsperioden zusammen, hier zählt der gewählte Tag (Feiertag = So, Folgetag «+» beachtet). Teilstücke einer Nummer zählen je Abschnitt einmal. Fehlt einem Zug in einem Feld die Linie, ist der Weg der anderen Güterzüge ergänzt (im Zuglauf «Durchfahrt (ergänzt)»); wo alle springen, ist es echt (Basistunnel, Neubaustrecke). Lücken im Netz = Abschnitte ohne grafischen Fahrplan (z. B. DB Basel Bad, CJ 2026).`, "note"));
+  host.appendChild(h("p", `Quelle: ${pubQuelle()}; automatisch ausgelesen. Güterzug wie in der Güterzug-Tabelle (G 4xxxx–6xxxx, RhB und MGB jede G-Linie); Achse je Zugnummer aus gueterzuege.json. Abschnitte wie gueterabschnitte.csv (zwei aufeinanderfolgende Betriebspunkte eines Güterzugs, Luftlinie) – die CSV zählt alle Verkehrsperioden zusammen, hier zählt der gewählte Tag (Feiertag = So, Folgetag «+» beachtet). Teilstücke einer Nummer zählen je Abschnitt einmal. Fehlt einem Zug in einem Feld die Linie, ist der Weg der anderen Güterzüge ergänzt (im Zuglauf «Durchfahrt (ergänzt)»); wo alle springen, ist es echt (Basistunnel, Neubaustrecke). Lücken im Netz = Abschnitte ohne grafischen Fahrplan (z. B. DB Basel Bad, CJ 2026).`, "note"));
   updateURL();
 }
 function gvZoom(f, mx, my) {
@@ -1552,7 +1558,7 @@ function setKopf() {
   document.querySelectorAll("#wtagWahl button").forEach(b => b.onclick = () => { state.wtag = b.dataset.w || null; pubTagNeu(); });
   document.querySelectorAll("#zwWahl button").forEach(b => b.onclick = () => { state.zw = b.dataset.zw; pubTagNeu(); });
   $("zugform").addEventListener("submit", e => { e.preventDefault(); const v = $("inZ").value.trim(); if (v) showZug(v, PUB || state.quelle !== "tag" ? "pub" : "pub"); });
-  $("note").innerHTML = "Quelle: HRDF (opentransportdata.swiss), aufbereitet mit VXstone/NGE-fahrplan. Enthält alle Bahnfahrten der Schweizer Fahrplandaten, auch grenznahe Strecken im Ausland. Kilometer: Luftlinie zwischen aufeinanderfolgenden Halte- und Durchfahrtspunkten. Durchfahrtszeiten ohne Angabe linear geschätzt. Züge ohne Zwischenpunkte (z. B. IC Bern–Thun) bekommen vermutete Durchfahrten: Weg des Zuges in der Publikation (grafische Fahrpläne, Regelweg), sonst schnellster Weg im Gleisnetz von VXstone/topo-daten (OSM; im Ausland über den Fahrplan) (" + (D.nDW || 0) + " Abschnitte, " + (D.nVerm || 0).toLocaleString("de-CH") + " Lücken gefüllt); im Zugfeld mit ~ markiert. Gleiszahlen je Abschnitt aus VXstone/topo-daten (Regionen " + (GL ? Object.keys(GL.meta.regionen).join(", ") : "–") + "; Daten © OpenStreetMap-Mitwirkende, ODbL), übrige Abschnitte aus Begegnungen geschätzt. Durchbindungen nach gleicher Zugnummer; Wenden (↺) sind Vermutungen. «Publikation», «Vergleich» und Güterzüge: grafische Fahrpläne, veröffentlicht von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur, Fahrplan & Netzdesign); Lizenz bzw. Nutzungsbedingungen ungeklärt.";
+  $("note").innerHTML = "Quelle: HRDF (opentransportdata.swiss), aufbereitet mit VXstone/NGE-fahrplan. Enthält alle Bahnfahrten der Schweizer Fahrplandaten, auch grenznahe Strecken im Ausland. Kilometer: Luftlinie zwischen aufeinanderfolgenden Halte- und Durchfahrtspunkten. Durchfahrtszeiten ohne Angabe linear geschätzt. Züge ohne Zwischenpunkte (z. B. IC Bern–Thun) bekommen vermutete Durchfahrten: Weg des Zuges in der Publikation (grafische Fahrpläne, Regelweg), sonst schnellster Weg im Gleisnetz von VXstone/topo-daten (OSM; im Ausland über den Fahrplan) (" + (D.nDW || 0) + " Abschnitte, " + (D.nVerm || 0).toLocaleString("de-CH") + " Lücken gefüllt); im Zugfeld mit ~ markiert. Gleiszahlen je Abschnitt aus VXstone/topo-daten (Regionen " + (GL ? Object.keys(GL.meta.regionen).join(", ") : "–") + "; Daten © OpenStreetMap-Mitwirkende, ODbL), übrige Abschnitte aus Begegnungen geschätzt. Durchbindungen nach gleicher Zugnummer; Wenden (↺) sind Vermutungen. «Publikation», «Vergleich» und Güterzüge: grafische Fahrpläne – bis Fahrplan 2026 von der Systemaufgabe Kundeninformation (SKI) auf oev-info.ch (erstellt von SBB Infrastruktur, Fahrplan & Netzdesign; Lizenz bzw. Nutzungsbedingungen ungeklärt), ab Fahrplan 2027 vom Verein Rollmaterialverzeichnis Schweiz (VRS) auf rollmaterial.ch (Daten oev-info.ch / BAV).";
   const p = new URLSearchParams(location.search);
   let d = p.get("datum") || new Date().toISOString().slice(0, 10);
   if (d < m.start || d > m.end) d = m.start > d ? m.start : m.end;
