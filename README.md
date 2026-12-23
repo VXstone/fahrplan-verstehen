@@ -61,10 +61,12 @@ Ende eines Stücks wird auf die Zeit gekürzt, die zum Nachbarpunkt passt (der L
 senkrechten Strich an); Stücke derselben Nummer, die ≤ 3 km und ≤ 20′ auseinander enden und beginnen, werden verbunden; unmögliche Sprünge
 (Güterzüge > 110 km/h Luftlinie, Zeit rückwärts) fallen weg, solange mindestens die Hälfte des Laufs bleibt – zwischen
 zwei Ästen gewinnt der ohne Sprung > 6 km, ausser die Sprünge machen viele Züge (Basistunnel);
+ein so weggefallenes Stück am Anfang oder Ende des Laufs kommt zurück, wenn es zeitlich anschliesst (≤ 60′, ≥ 20 km/h);
 fehlt einem Zug in einem Feld die Linie, wird die Lücke mit dem häufigsten Weg der anderen Güterzüge gefüllt
 (Durchfahrt mit Merkmal 2 = «ergänzt»), wo nicht alle springen (Basistunnel bleiben). Reisezüge bleiben unverändert. Format: `{meta, st_add, tr: [[zugnr, kat R|G|L, felder, vp, [station, an, ab, durchfahrt, …]]]}`;
 `st_add` wird an `st` angehängt. Verkehrsperioden nach der Zeichenerklärung der SBB (`15` = Mo–Fr, `269` = Werktage Di–Sa,
-`+` = Folgetag, `*` = zeitweise); eidg. Feiertage zählen als Sonntag.
+`+` = Folgetag, `*` = zeitweise); eidg. Feiertage zählen als Sonntag. Die RhB-Blätter nennen keine Tage (nur «*»): deren `17`/`17*`
+zählt nicht, wenn ein anderes Feld desselben Laufs die Tage kennt (68331: Mo, Mi, Fr).
 
 ### Güterzug-Liste `gueterzuege.json` / `.csv` / `.xlsx`
 

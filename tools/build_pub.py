@@ -438,8 +438,23 @@ def zeit_ort(pts, kat, stat):
     if len(keep) < max(2, n / 2):   # bliebe weniger als die Hälfte: eher falsche Zeiten im Blatt (Vereina) als zwei Züge
         stat["unplausibel_belassen"] += 1
         return pts
+    keep.reverse()
+    # Der Abzug für Sprünge soll Äste wählen, nicht Laufenden kappen: ein weggefallenes Stück ganz am Anfang oder Ende
+    # kommt zurück, wenn es in sich stimmt und zeitlich anschliesst (68331 Stein-Säckingen – Frick vor Brugg AG, der
+    # Bözberg ist ohne Nummer gelesen). Mindestens 2 Punkte, ≤ 60′ Lücke, im Schnitt 20 km/h bis VMAX.
+    def passt(i, j):
+        dt = pts[j][1] - pts[i][2]
+        return ok(i, j) and 0 < dt <= 60 and dist(i, j) / (dt / 60) >= 20
+    kopf = list(range(keep[0]))
+    if len(kopf) >= 2 and all(ok(i, i + 1) for i in kopf[:-1]) and passt(kopf[-1], keep[0]):
+        keep = kopf + keep
+        stat["enden_behalten"] += 1
+    fuss = list(range(keep[-1] + 1, n))
+    if len(fuss) >= 2 and all(ok(i, i + 1) for i in fuss[:-1]) and passt(keep[-1], fuss[0]):
+        keep += fuss
+        stat["enden_behalten"] += 1
     stat["punkte_unplausibel"] += n - len(keep)
-    return [pts[k] for k in reversed(keep)]
+    return [pts[k] for k in keep]
 
 
 # Sprünge > 6 km, die mindestens 3 verschiedene Nummern im Rohstück machen, sind echt (Basistunnel, Neubaustrecke)
@@ -502,7 +517,12 @@ for (kat, zug), pieces in P.items():
         if len(pts) < 2:
             continue
         vps = defaultdict(int)
-        for pc in g:
+        # RhB-Blätter nennen keine Verkehrstage, nur «*» = eingeschränkt; der Leser setzt dafür 17 bzw. 17*.
+        # Kennt ein anderes Feld desselben Laufs die Tage (68331: 135), gelten sie auch auf der RhB.
+        genau = [pc for pc in g if not pc["feld"].startswith("RhB")]
+        if genau and len(genau) < len(g):
+            mstat["rhb_tage_uebernommen"] += 1
+        for pc in genau or g:
             for v, n in pc["vps"].items():
                 if not nur_vp or v.lstrip("+-") in nur_vp:
                     vps[v] += n
